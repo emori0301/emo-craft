@@ -20,6 +20,12 @@ export function Footer() {
 					>
 						マイ絵文字
 					</Link>
+					<Link
+						href="/privacy"
+						className="hover:text-foreground transition-colors"
+					>
+						個人情報の扱い
+					</Link>
 				</nav>
 			</div>
 		</footer>

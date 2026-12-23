@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -28,6 +29,13 @@ export function LoginDialog({ open, onOpenChange, onLogin }: LoginDialogProps) {
 						編集中の内容は保存され、ログイン後に復元できます。
 					</DialogDescription>
 				</DialogHeader>
+				<Link
+					href="/privacy"
+					target="_blank"
+					className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+				>
+					ログインで受け取る情報について
+				</Link>
 				<DialogFooter className="gap-2 sm:gap-0">
 					<Button variant="ghost" onClick={() => onOpenChange(false)}>
 						キャンセル

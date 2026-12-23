@@ -98,14 +98,15 @@ export const emojiRouter = router({
 				// base64 は元バイナリの約 4/3 倍 + ヘッダ分の余裕
 				imageData: z.string().max(2_100_000),
 				isPublic: z.boolean(),
-				text: z.string().optional(),
-				fontSize: z.number().optional(),
-				fontWeight: z.number().optional(),
-				fontFamily: z.string().optional(),
-				textColor: z.string().optional(),
-				backgroundColor: z.string().optional(),
+				text: z.string().max(1000).optional(),
+				fontSize: z.number().int().min(1).max(1000).optional(),
+				fontWeight: z.number().int().min(1).max(1000).optional(),
+				fontFamily: z.string().max(200).optional(),
+				// グラデーションは JSON 文字列で届く
+				textColor: z.string().max(1000).optional(),
+				backgroundColor: z.string().max(1000).optional(),
 				pixelData: pixelDataSchema.optional(),
-				pixelCanvasSize: z.number().optional(),
+				pixelCanvasSize: z.number().int().min(1).max(MAX_PIXEL_GRID).optional(),
 			}),
 		)
 		.mutation(async ({ ctx, input }) => {

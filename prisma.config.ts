@@ -3,6 +3,12 @@
 import "dotenv/config";
 import { defineConfig, env } from "prisma/config";
 
+/**
+ * マイグレーションには、Neon の接続プール（ホスト名の -pooler）を通さない直接の接続を使う。
+ * プール経由だと排他ロックが残り、次の `migrate deploy` が時間切れ（P1002）になることがある。
+ */
+const toDirectUrl = (url: string) => url.replace(/(@[^/]*)-pooler\./, "$1.");
+
 export default defineConfig({
 	schema: "prisma/schema.prisma",
 	migrations: {
@@ -10,6 +16,6 @@ export default defineConfig({
 	},
 	engine: "classic",
 	datasource: {
-		url: env("DATABASE_URL"),
+		url: toDirectUrl(env("DATABASE_URL")),
 	},
 });

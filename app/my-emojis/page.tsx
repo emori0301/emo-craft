@@ -4,6 +4,7 @@ import { Download, Loader2, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { DeleteAccount } from "@/components/account/delete-account";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -220,6 +221,8 @@ export default function MyEmojisPage() {
 					)}
 				</CardContent>
 			</Card>
+
+			<DeleteAccount />
 
 			<AlertDialog
 				open={!!deleteTarget}

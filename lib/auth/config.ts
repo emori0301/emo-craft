@@ -3,6 +3,20 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { env } from "@/env.mjs";
 import { prisma } from "@/lib/prisma";
 
+/**
+ * Google が発行した鍵を捨てる。本人確認が済めば使わないので、DB に残さない。
+ * 更新時にも通すので、以前保存された鍵は次のログインで消える。
+ */
+const dropProviderTokens = async () => ({
+	data: {
+		accessToken: null,
+		refreshToken: null,
+		idToken: null,
+		accessTokenExpiresAt: null,
+		refreshTokenExpiresAt: null,
+	},
+});
+
 export const auth = betterAuth({
 	baseURL: env.BETTER_AUTH_URL,
 	secret: env.BETTER_AUTH_SECRET,
@@ -31,6 +45,22 @@ export const auth = betterAuth({
 					},
 				}
 			: {},
+	user: {
+		// 退会。絵文字・ログイン情報は DB の外部キー（onDelete: Cascade）でまとめて消える
+		deleteUser: { enabled: true },
+	},
+	databaseHooks: {
+		account: {
+			create: { before: dropProviderTokens },
+			update: { before: dropProviderTokens },
+		},
+		session: {
+			create: {
+				// 接続元の IP アドレスとブラウザの種類は使っていないので残さない
+				before: async () => ({ data: { ipAddress: null, userAgent: null } }),
+			},
+		},
+	},
 });
 
 export type Session = typeof auth.$Infer.Session;

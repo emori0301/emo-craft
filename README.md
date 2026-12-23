@@ -92,6 +92,7 @@ npx prisma migrate deploy
 スキーマ変更は `prisma/migrations/` のマイグレーションで管理しています。
 開発中にスキーマを変更したら `npm run db:migrate`（`prisma migrate dev`）で新しいマイグレーションを作成してください。
 本番環境へは `npx prisma migrate deploy` で適用します（`db:push` は使わないこと）。
+Vercel では本番のビルド時に自動で適用されます。PR の確認用ビルド（Preview）では、本番のデータベースを変えないよう適用しません。
 
 ### 5. 開発サーバーの起動
 

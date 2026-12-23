@@ -7,8 +7,9 @@ const UUID_RE =
 
 /**
  * 絵文字画像の配信ルート。
- * 公開絵文字は誰でも閲覧可・長期キャッシュ。非公開は所有者のみ。
- * 画像は作成後に変更されない（編集は新規保存になる）ため immutable キャッシュが安全。
+ * 公開絵文字は誰でも閲覧可。非公開は所有者のみ。
+ * 画像は作成後に変更されないが、削除はされる。消した画像が残り続けないよう
+ * 公開絵文字のキャッシュは CDN とブラウザそれぞれ最大 1 時間にとどめる。
  */
 export async function GET(
 	req: NextRequest,
@@ -44,9 +45,8 @@ export async function GET(
 		headers: {
 			"Content-Type": emoji.imageMimeType,
 			// s-maxage で Vercel の CDN にキャッシュさせ、関数呼び出し・DB クエリを減らす
-			// （画像は作成後に変更されないため immutable が安全）
 			"Cache-Control": emoji.isPublic
-				? "public, max-age=31536000, s-maxage=31536000, immutable"
+				? "public, max-age=3600, s-maxage=3600"
 				: "private, max-age=3600",
 		},
 	});

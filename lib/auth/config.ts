@@ -7,16 +7,20 @@ export const auth = betterAuth({
 	baseURL: env.BETTER_AUTH_URL,
 	secret: env.BETTER_AUTH_SECRET,
 	trustedOrigins: [
-		"http://localhost:3000",
-		"http://127.0.0.1:3000",
 		env.NEXT_PUBLIC_APP_URL,
-	].filter(Boolean),
+		// 開発時だけ、localhost と 127.0.0.1 のどちらで開いてもログインできるようにする
+		...(env.NODE_ENV === "production"
+			? []
+			: ["http://localhost:3000", "http://127.0.0.1:3000"]),
+	],
 	database: prismaAdapter(prisma, {
 		provider: "postgresql",
 	}),
+	// ログインは Google だけ。メール確認なしのパスワード登録を開けておくと、
+	// 他人のメールアドレスで先に登録し、本人が後から Google でログインした
+	// アカウントに入り込める（GHSA-g38m-r43w-p2q7）。
 	emailAndPassword: {
-		enabled: true,
-		requireEmailVerification: false,
+		enabled: false,
 	},
 	socialProviders:
 		env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -27,12 +31,6 @@ export const auth = betterAuth({
 					},
 				}
 			: {},
-	account: {
-		accountLinking: {
-			enabled: true,
-			trustedProviders: ["google"],
-		},
-	},
 });
 
 export type Session = typeof auth.$Infer.Session;

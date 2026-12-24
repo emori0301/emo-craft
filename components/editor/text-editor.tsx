@@ -1,13 +1,24 @@
 "use client";
 
-import { ImagePlus, RotateCcw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
 import {
-	CHECKER_SMALL_STYLE,
+	ChevronDown,
+	ImagePlus,
+	Redo2,
+	RotateCcw,
+	Undo2,
+	WrapText,
+	X,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { DownloadedDialog } from "@/components/editor/downloaded-dialog";
+import {
+	ChatPreview,
 	CHECKER_STYLE,
 	ColorPicker,
+	choiceClass,
 	DraftBanner,
+	drawChatPreview,
 	EditorActionBar,
 	isTypingTarget,
 	reportSlackSize,
@@ -15,6 +26,7 @@ import {
 	SectionLabel,
 	SegmentedControl,
 } from "@/components/editor/editor-ui";
+import { EmojiThumb } from "@/components/editor/emoji-thumb";
 import {
 	ImageLayersPanel,
 	SliderRow,
@@ -27,14 +39,18 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { HANDLE_MARGIN, useCanvasGestures } from "@/hooks/use-canvas-gestures";
+import { useDownloadEmoji } from "@/hooks/use-download-emoji";
 import { useSaveEmoji } from "@/hooks/use-save-emoji";
+import { useUndoHistory } from "@/hooks/use-undo-history";
 import { EXPORT_SIZE, SLACK_EMOJI_MAX_BYTES } from "@/lib/editor/constants";
-import { downloadDataUrl } from "@/lib/editor/download";
+import { emojiFilename } from "@/lib/editor/download";
 import {
 	clearDraft,
 	loadDraft,
 	type TextEditorDraft,
 } from "@/lib/editor/draft";
+import { drawEmojiText } from "@/lib/editor/draw-text";
+import { loadEmojiFont } from "@/lib/editor/fonts";
 import { encodeGifWithinLimit, type GifFrame } from "@/lib/editor/gif";
 import {
 	createImageElement,
@@ -64,16 +80,20 @@ import {
 	type AnimParams,
 	type AnimType,
 	AP0,
-	FONT_WEIGHTS,
+	autoLineBreak,
+	type EmojiFont,
 	FONTS,
+	fitTypedText,
+	fontWeightOptions,
 	type GradientDirection,
 	parseTextColor,
 	serializeTextColor,
 	TEXT_ALIGNS,
 	TEXT_LIMITS,
 	type TextAlign,
-	trimToLimit,
 } from "@/lib/editor/text-config";
+import { hardToSeeTheme } from "@/lib/editor/visibility";
+import { EMOJI_TEMPLATES, type EmojiLook } from "@/lib/templates";
 import { cn, createId } from "@/lib/utils";
 
 interface TextEditorInitialValues {
@@ -88,6 +108,10 @@ interface TextEditorProps {
 	initialValues?: TextEditorInitialValues;
 	/** タブが表示中かどうか（非表示中はショートカットを無効化） */
 	active?: boolean;
+	/** 最初に開いておく設定 */
+	initialSection?: SettingsSection;
+	/** ログインから戻ってきたので、下書きを開いて保存の続きへ進む */
+	resume?: boolean;
 }
 
 const RENDER_SCALE = 4;
@@ -95,11 +119,21 @@ const RENDER_SCALE = 4;
 const RENDER_SIZE = EXPORT_SIZE * RENDER_SCALE;
 /** 文字の当たり判定で字面から許容する距離（CSS px） */
 const TEXT_HIT_TOLERANCE = 8;
-/** 選択枠の色（ブランドのバイオレット） */
-const SELECTION_COLOR = "#8b5cf6";
+/** 選択枠の色。白い線と重ねて、どんな絵の上でも見えるようにする */
+const SELECTION_COLOR = "#161616";
+/** 何も選ばずに開いたときの見た目 */
+const DEFAULT_TEXT = "よろ\nしく";
+const DEFAULT_LOOK: EmojiLook = {
+	fontFamily: "Noto Sans JP",
+	fontWeight: "900",
+	textColor: "#ef4444",
+	backgroundColor: "",
+};
 
 const TEXT_SHORTCUTS: ShortcutItem[] = [
-	{ keys: ["⌘/Ctrl", "S"], description: "保存ダイアログを開く" },
+	{ keys: ["⌘/Ctrl", "Z"], description: "元に戻す" },
+	{ keys: ["⌘/Ctrl", "Shift", "Z"], description: "やり直す" },
+	{ keys: ["⌘/Ctrl", "S"], description: "マイ絵文字に保存" },
 	{ keys: ["⌘/Ctrl", "Enter"], description: "ダウンロード" },
 	{ keys: ["⌘/Ctrl", "V"], description: "画像を貼り付けて追加" },
 	{
@@ -111,14 +145,14 @@ const TEXT_SHORTCUTS: ShortcutItem[] = [
 	{ keys: ["?"], description: "ショートカット一覧を表示" },
 ];
 
-/** モバイルで1つずつ表示する設定セクション */
-type SettingsSection = "text" | "font" | "color" | "image" | "anim";
+/** モバイルで1つずつ表示する設定セクション（よく使う順） */
+export type SettingsSection = "text" | "anim" | "font" | "color" | "image";
 const SETTINGS_SECTIONS: { key: SettingsSection; label: string }[] = [
 	{ key: "text", label: "文字" },
-	{ key: "font", label: "フォント" },
-	{ key: "color", label: "カラー" },
-	{ key: "image", label: "画像" },
 	{ key: "anim", label: "動き" },
+	{ key: "font", label: "書体" },
+	{ key: "color", label: "色" },
+	{ key: "image", label: "画像" },
 ];
 
 /** アニメーションの移動・拡大・回転・透明度・色相を適用して fn を描く */
@@ -159,19 +193,23 @@ function withTransform(
 export function TextEditor({
 	initialValues,
 	active = true,
+	initialSection = "text",
+	resume = false,
 }: TextEditorProps = {}) {
-	const initColor = parseTextColor(initialValues?.textColor);
+	const initColor = parseTextColor(
+		initialValues ? initialValues.textColor : DEFAULT_LOOK.textColor,
+	);
 
-	const [text, setText] = useState(initialValues?.text ?? "よろ\nしく");
+	const [text, setText] = useState(initialValues?.text ?? DEFAULT_TEXT);
 	const [fontWeight, setFontWeight] = useState(
-		initialValues?.fontWeight ?? "700",
+		initialValues?.fontWeight ?? DEFAULT_LOOK.fontWeight,
 	);
 	const [fontFamily, setFontFamily] = useState(
-		initialValues?.fontFamily ?? "Noto Sans JP",
+		initialValues?.fontFamily ?? DEFAULT_LOOK.fontFamily,
 	);
 	const [textAlign, setTextAlign] = useState<TextAlign>("center");
 	const [textColor, setTextColor] = useState(
-		initColor.type === "solid" ? initColor.color : "#000000",
+		initColor.type === "solid" ? initColor.color : initColor.from,
 	);
 	const [colorMode, setColorMode] = useState<"solid" | "gradient">(
 		initColor.type,
@@ -186,7 +224,7 @@ export function TextEditor({
 		initColor.type === "gradient" ? initColor.direction : "vertical",
 	);
 	const [backgroundColor, setBackgroundColor] = useState(
-		initialValues?.backgroundColor ?? "",
+		initialValues?.backgroundColor ?? DEFAULT_LOOK.backgroundColor,
 	);
 	const [textTransform, setTextTransform] = useState<Transform>(
 		DEFAULT_TEXT_TRANSFORM,
@@ -196,27 +234,31 @@ export function TextEditor({
 	const [animateImages, setAnimateImages] = useState(true);
 	const [isAddingImages, setIsAddingImages] = useState(false);
 	const [isDragOver, setIsDragOver] = useState(false);
-	const [mobileSection, setMobileSection] = useState<SettingsSection>("text");
+	const [mobileSection, setMobileSection] =
+		useState<SettingsSection>(initialSection);
 	/** Web フォント・画像の読み込み完了で再描画するためのカウンタ */
 	const [renderVersion, setRenderVersion] = useState(0);
 
-	/** 現在の文字色設定（保存・下書き用のシリアライズ値） */
-	const serializedTextColor = serializeTextColor(
-		colorMode === "gradient"
-			? {
-					type: "gradient",
-					direction: gradientDirection,
-					from: gradientFrom,
-					to: gradientTo,
-				}
-			: { type: "solid", color: textColor },
+	const colorValue = useMemo(
+		() =>
+			colorMode === "gradient"
+				? ({
+						type: "gradient",
+						direction: gradientDirection,
+						from: gradientFrom,
+						to: gradientTo,
+					} as const)
+				: ({ type: "solid", color: textColor } as const),
+		[colorMode, gradientDirection, gradientFrom, gradientTo, textColor],
 	);
+	/** 現在の文字色設定（保存・下書き用のシリアライズ値） */
+	const serializedTextColor = serializeTextColor(colorValue);
 	const [isComposing, setIsComposing] = useState(false);
 	const [animationType, setAnimationType] = useState<AnimType | null>(null);
 	const [isGeneratingGif, setIsGeneratingGif] = useState(false);
 
 	const canvasRef = useRef<HTMLCanvasElement>(null);
-	const miniCanvasRef = useRef<HTMLCanvasElement>(null);
+	const chatPreviewRef = useRef<HTMLDivElement>(null);
 	const sceneCanvasRef = useRef<HTMLCanvasElement | null>(null);
 	const animFrameRef = useRef<number | null>(null);
 	/** レイヤー id → 描画用の画像要素 */
@@ -238,8 +280,8 @@ export function TextEditor({
 
 	const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
 		const val = e.target.value;
-		// IME 変換中は確定まで制限しない（確定時に trim する）
-		setText(isComposing ? val : trimToLimit(val));
+		// IME 変換中は確定まで制限しない（確定時に収める）
+		setText(isComposing ? val : fitTypedText(val));
 	};
 
 	const handleCompositionStart = () => setIsComposing(true);
@@ -249,113 +291,22 @@ export function TextEditor({
 	) => {
 		setIsComposing(false);
 		const { value } = e.target as HTMLTextAreaElement;
-		setTimeout(() => setText(trimToLimit(value)), 0);
+		setTimeout(() => setText(fitTypedText(value)), 0);
 	};
 
 	// ---- 描画 ----
 
 	/** 文字を SIZE×SIZE のボックスに収めて描く（座標系は呼び出し側で設定済み） */
 	const drawText = useCallback(
-		(ctx: CanvasRenderingContext2D, SIZE: number, animParams: AnimParams) => {
-			const lines = text
-				.trim()
-				.split("\n")
-				.slice(0, TEXT_LIMITS.maxLines)
-				.map((l) => l.slice(0, TEXT_LIMITS.maxCharsPerLine))
-				.filter((l) => l.length > 0);
-			if (lines.length === 0) return;
-
-			const PADDING = 4 * RENDER_SCALE;
-			const CONTENT_W = SIZE - PADDING * 2;
-			const CONTENT_H = SIZE - PADDING * 2;
-			const SAFETY = 0.9;
-
-			if (animParams.shadowBlur > 0) {
-				ctx.shadowBlur = animParams.shadowBlur;
-				ctx.shadowColor =
-					animParams.shadowColor ||
-					(colorMode === "gradient" ? gradientFrom : textColor);
-			}
-
-			ctx.font = `${fontWeight} 100px "${fontFamily}", sans-serif`;
-			ctx.textBaseline = "alphabetic";
-			ctx.fillStyle = textColor;
-
-			// measureText を一度だけ呼んでキャッシュ
-			const allMetrics = lines.map((l) => ctx.measureText(l));
-			const maxNatW = Math.max(...allMetrics.map((m) => m.width || 1));
-			const numLines = lines.length;
-			const slotH = CONTENT_H / numLines;
-
-			for (const [i, line] of lines.entries()) {
-				// タイプライター: 全体の進捗 (clipReveal) を行数で分割し、
-				// 1行目 → 2行目 の順に左から表示する
-				const lineProgress =
-					animParams.clipReveal >= 1
-						? 1
-						: Math.max(0, Math.min(1, animParams.clipReveal * numLines - i));
-				if (lineProgress <= 0) continue;
-
-				const m = allMetrics[i];
-				const natW = m.width || 1;
-				const asc = m.actualBoundingBoxAscent ?? 90;
-				const des = m.actualBoundingBoxDescent ?? 15;
-
-				const scaleX =
-					textAlign === "center" ? CONTENT_W / natW : CONTENT_W / maxNatW;
-				const scaleY = (slotH / (asc + des)) * SAFETY;
-				const drawY =
-					PADDING + slotH * i + slotH / 2 + ((asc - des) * scaleY) / 2;
-				const drawX =
-					textAlign === "left"
-						? PADDING
-						: textAlign === "right"
-							? PADDING + CONTENT_W
-							: PADDING + CONTENT_W / 2;
-
-				ctx.save();
-				if (lineProgress < 1) {
-					ctx.beginPath();
-					ctx.rect(0, 0, SIZE * lineProgress, SIZE);
-					ctx.clip();
-				}
-				ctx.translate(drawX, drawY);
-				ctx.scale(scaleX, scaleY);
-				ctx.textAlign = textAlign;
-
-				if (colorMode === "gradient") {
-					// ボックス全体で連続するグラデーションになるよう、
-					// 行ごとの transform (translate + scale) を逆算した座標で作る
-					let gradient: CanvasGradient;
-					if (gradientDirection === "vertical") {
-						const y0 = (PADDING - drawY) / scaleY;
-						const y1 = (PADDING + CONTENT_H - drawY) / scaleY;
-						gradient = ctx.createLinearGradient(0, y0, 0, y1);
-					} else {
-						const x0 = (PADDING - drawX) / scaleX;
-						const x1 = (PADDING + CONTENT_W - drawX) / scaleX;
-						gradient = ctx.createLinearGradient(x0, 0, x1, 0);
-					}
-					gradient.addColorStop(0, gradientFrom);
-					gradient.addColorStop(1, gradientTo);
-					ctx.fillStyle = gradient;
-				}
-
-				ctx.fillText(line, 0, 0);
-				ctx.restore();
-			}
-		},
-		[
-			text,
-			fontWeight,
-			fontFamily,
-			textAlign,
-			textColor,
-			colorMode,
-			gradientFrom,
-			gradientTo,
-			gradientDirection,
-		],
+		(ctx: CanvasRenderingContext2D, SIZE: number, animParams: AnimParams) =>
+			drawEmojiText(
+				ctx,
+				SIZE,
+				text,
+				{ fontFamily, fontWeight, textAlign, color: colorValue },
+				animParams,
+			),
+		[text, fontWeight, fontFamily, textAlign, colorValue],
 	);
 
 	/** 背景 → 背面の画像 → 文字 → 前面の画像 の順に絵文字全体を描く */
@@ -474,14 +425,7 @@ export function TextEditor({
 			ctx.drawImage(scene, 0, 0);
 			drawSelection(ctx, RENDER_SIZE, animParams);
 
-			const mini = miniCanvasRef.current;
-			const miniCtx = mini?.getContext("2d");
-			if (!mini || !miniCtx) return;
-			if (mini.width !== EXPORT_SIZE) mini.width = mini.height = EXPORT_SIZE;
-			miniCtx.imageSmoothingEnabled = true;
-			miniCtx.imageSmoothingQuality = "high";
-			miniCtx.clearRect(0, 0, EXPORT_SIZE, EXPORT_SIZE);
-			miniCtx.drawImage(scene, 0, 0, EXPORT_SIZE, EXPORT_SIZE);
+			drawChatPreview(chatPreviewRef.current, scene);
 		},
 		[drawScene, drawSelection],
 	);
@@ -495,22 +439,14 @@ export function TextEditor({
 
 	// Web フォントの読み込みを待って描き直す
 	useEffect(() => {
-		if (typeof document === "undefined") return;
 		let cancelled = false;
-		const bump = () => {
+		loadEmojiFont(fontFamily, fontWeight, text).then(() => {
 			if (!cancelled) setRenderVersion((v) => v + 1);
-		};
-		Promise.allSettled(
-			["400", "700", "900"].map((w) =>
-				document.fonts.load(`${w} 64px "${fontFamily}"`),
-			),
-		).then(bump);
-		const t = setTimeout(bump, 400);
+		});
 		return () => {
 			cancelled = true;
-			clearTimeout(t);
 		};
-	}, [fontFamily]);
+	}, [fontFamily, fontWeight, text]);
 
 	// 静止画のときは状態が変わるたびに描く（アニメーション中はループが描く）
 	useEffect(() => {
@@ -638,11 +574,19 @@ export function TextEditor({
 		}
 	};
 
+	/** 何も無い絵文字を書き出そうとしていたら知らせる */
+	const rejectIfEmpty = () => {
+		if (hasText || layers.length > 0) return false;
+		toast.error("文字を打つか、画像を追加してください");
+		return true;
+	};
+
+	const downloads = useDownloadEmoji();
 	const handleDownload = async () => {
-		if (isGeneratingGif) return;
+		if (isGeneratingGif || rejectIfEmpty()) return;
 		const dataUrl = await buildImage();
 		if (!dataUrl) return;
-		downloadDataUrl(dataUrl, `emoji_${Date.now()}.${outputFormat}`);
+		downloads.download(dataUrl, emojiFilename(text, outputFormat));
 	};
 
 	// ---- 画像レイヤー ----
@@ -857,9 +801,9 @@ export function TextEditor({
 
 	// ---- 保存 ----
 
-	const save = useSaveEmoji({
-		collectDraft: () => ({
-			type: "TEXT",
+	/** 編集内容のひとまとまり（下書きと、元に戻す / やり直すで使う） */
+	const snapshot = useMemo(
+		() => ({
 			text,
 			fontWeight,
 			fontFamily,
@@ -870,9 +814,28 @@ export function TextEditor({
 			animateImages,
 			textTransform,
 			layers,
-			savedAt: Date.now(),
 		}),
+		[
+			text,
+			fontWeight,
+			fontFamily,
+			serializedTextColor,
+			backgroundColor,
+			textAlign,
+			animationType,
+			animateImages,
+			textTransform,
+			layers,
+		],
+	);
+
+	const save = useSaveEmoji({
+		collectDraft: () => ({ type: "TEXT", ...snapshot, savedAt: Date.now() }),
+		suggestName: () => text.replace(/\s/g, ""),
 	});
+	const handleOpenSave = () => {
+		if (!rejectIfEmpty()) save.openSaveForm();
+	};
 
 	/** シリアライズ済みの文字色を各 state に展開する */
 	const applyColorValue = (raw: string) => {
@@ -887,47 +850,80 @@ export function TextEditor({
 		}
 	};
 
+	/** 編集内容をまとめて置き換える（画像の読み込みはレイヤー同期の effect に任せる） */
+	const applySnapshot = (next: Partial<TextEditorDraft>) => {
+		if (next.text !== undefined) setText(next.text);
+		if (next.fontWeight) setFontWeight(next.fontWeight);
+		if (next.fontFamily) setFontFamily(next.fontFamily);
+		if (next.textColor) applyColorValue(next.textColor);
+		if (next.backgroundColor !== undefined)
+			setBackgroundColor(next.backgroundColor);
+		if (next.textAlign) setTextAlign(next.textAlign);
+		if (next.animationType !== undefined) setAnimationType(next.animationType);
+		if (next.animateImages !== undefined) setAnimateImages(next.animateImages);
+		if (next.textTransform) setTextTransform(next.textTransform);
+		if (next.layers) setLayers(next.layers);
+	};
+
+	const history = useUndoHistory(snapshot, applySnapshot, isComposing);
+
+	/** 打った文字はそのままに、見た目だけを変える */
+	const applyLook = (look: EmojiLook) =>
+		applySnapshot({
+			fontFamily: look.fontFamily,
+			fontWeight: look.fontWeight,
+			textColor: look.textColor,
+			backgroundColor: look.backgroundColor,
+		});
+	const isLookApplied = (look: EmojiLook) =>
+		look.fontFamily === fontFamily &&
+		look.fontWeight === fontWeight &&
+		look.textColor === serializedTextColor &&
+		look.backgroundColor === backgroundColor;
+
 	// ログイン往復後の下書き復元（編集モードでは提案しない）
 	const [availableDraft, setAvailableDraft] = useState<TextEditorDraft | null>(
 		null,
 	);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 最初に開いたときだけ調べる
 	useEffect(() => {
 		if (initialValues) return;
 		const draft = loadDraft();
-		if (draft?.type === "TEXT") setAvailableDraft(draft);
-	}, [initialValues]);
+		if (draft?.type !== "TEXT") return;
+		if (resume) {
+			restoreDraft(draft);
+			setShouldOpenSave(true);
+		} else {
+			setAvailableDraft(draft);
+		}
+	}, []);
 
-	const restoreDraft = () => {
-		if (!availableDraft) return;
-		const draft = availableDraft;
+	// ログインの続きでは、ログイン状態が読めしだい保存フォームを開く
+	const [shouldOpenSave, setShouldOpenSave] = useState(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ログイン状態の変化だけを待つ
+	useEffect(() => {
+		if (!shouldOpenSave || !save.isLoggedIn) return;
+		setShouldOpenSave(false);
+		save.openSaveForm();
+	}, [shouldOpenSave, save.isLoggedIn]);
+
+	const restoreDraft = (draft: TextEditorDraft) => {
 		setAvailableDraft(null);
-		setText(draft.text);
-		setFontWeight(draft.fontWeight);
-		setFontFamily(draft.fontFamily);
-		applyColorValue(draft.textColor);
-		setBackgroundColor(draft.backgroundColor);
-		if (draft.textAlign) setTextAlign(draft.textAlign);
-		if (draft.animationType !== undefined)
-			setAnimationType(draft.animationType);
-		if (draft.animateImages !== undefined)
-			setAnimateImages(draft.animateImages);
-		if (draft.textTransform) setTextTransform(draft.textTransform);
 		clearDraft();
-
-		// 画像要素の読み込みはレイヤー同期の effect に任せる
 		const restored = draft.layers ?? [];
-		setLayers((prev) =>
-			[
+		applySnapshot({
+			...draft,
+			layers: [
 				...restored,
-				...prev.filter((l) => !restored.some((r) => r.id === l.id)),
+				...layers.filter((l) => !restored.some((r) => r.id === l.id)),
 			].slice(0, MAX_IMAGE_LAYERS),
-		);
+		});
 		if (draft.imagesDropped) {
 			toast.warning(
-				"編集内容を復元しました（画像は容量の都合で復元できませんでした）",
+				"続きを開きました（画像は大きすぎたため、もう一度追加してください）",
 			);
 		} else {
-			toast.success("編集内容を復元しました");
+			toast.success("続きを開きました");
 		}
 	};
 
@@ -954,6 +950,8 @@ export function TextEditor({
 
 	// 最新のハンドラを ref 経由で参照し、リスナーは一度だけ張る
 	const shortcutActionsRef = useRef({
+		undo: () => {},
+		redo: () => {},
 		save: () => {},
 		download: () => {},
 		remove: (_id: string) => {},
@@ -964,7 +962,9 @@ export function TextEditor({
 		active: true,
 	});
 	shortcutActionsRef.current = {
-		save: save.openSaveForm,
+		undo: history.undo,
+		redo: history.redo,
+		save: handleOpenSave,
 		download: handleDownload,
 		remove: removeLayer,
 		nudge: (dx, dy) => {
@@ -987,7 +987,13 @@ export function TextEditor({
 			const actions = shortcutActionsRef.current;
 			if (!actions.active) return;
 			if (e.metaKey || e.ctrlKey) {
-				if (e.key.toLowerCase() === "s") {
+				const key = e.key.toLowerCase();
+				// 入力欄では、ブラウザ標準の取り消しに任せる
+				if ((key === "z" || key === "y") && !isTypingTarget(e.target)) {
+					e.preventDefault();
+					if (key === "y" || e.shiftKey) actions.redo();
+					else actions.undo();
+				} else if (key === "s") {
 					e.preventDefault();
 					actions.save();
 				} else if (e.key === "Enter") {
@@ -1076,7 +1082,34 @@ export function TextEditor({
 
 	/** モバイルでは選択中のセクションだけ表示し、PC では全部並べる */
 	const sectionClass = (key: SettingsSection) =>
-		cn(mobileSection !== key && "hidden lg:block");
+		cn(
+			"lg:border-t lg:pt-6 lg:first:border-t-0 lg:first:pt-0",
+			mobileSection !== key && "hidden lg:block",
+		);
+
+	const chooseAnimation = (type: AnimType | null) => {
+		setAnimationType(type);
+		// 選択中は動きを止めて見せるので、外さないと選んだ動きが見えない
+		setSelectedId(null);
+	};
+
+	// PC では設定が縦に並ぶので、指定された設定が見える位置まで送る
+	const settingsRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (initialSection === "text") return;
+		if (!window.matchMedia("(min-width: 1024px)").matches) return;
+		settingsRef.current
+			?.querySelector(`[data-section="${initialSection}"]`)
+			?.scrollIntoView({ block: "start" });
+	}, [initialSection]);
+
+	const invisibleTheme =
+		hasText && layers.length === 0
+			? hardToSeeTheme(colorValue, backgroundColor)
+			: null;
+	const weightOptions = fontWeightOptions(fontFamily);
+	const brokenText = autoLineBreak(text);
+	const sampleText = text.trim().split("\n")[0].slice(0, 2) || "あア";
 
 	const selectionLabel = isTextSelected
 		? "文字を選択中"
@@ -1085,24 +1118,27 @@ export function TextEditor({
 			: null;
 
 	return (
-		<div {...dropHandlers}>
+		<div {...dropHandlers} className="flex flex-1 flex-col">
 			{availableDraft && (
-				<DraftBanner onRestore={restoreDraft} onDiscard={discardDraft} />
+				<DraftBanner
+					onRestore={() => restoreDraft(availableDraft)}
+					onDiscard={discardDraft}
+				/>
 			)}
 
-			<div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-6">
+			<div className="grid grid-cols-[minmax(0,1fr)] gap-4 pb-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-12">
 				{/* ==== プレビュー（モバイルは上部に固定、PC は左に固定） ==== */}
-				<div className="sticky top-[calc(4rem+env(safe-area-inset-top))] z-30 -mx-4 self-start bg-background/95 px-4 pb-2 pt-2 backdrop-blur supports-[backdrop-filter]:bg-background/80 lg:top-20 lg:mx-0 lg:bg-transparent lg:p-0 lg:backdrop-blur-none">
-					<div className="relative flex items-center justify-center gap-4 rounded-2xl border bg-card p-2.5 sm:p-5 lg:flex-col lg:gap-5 lg:p-6">
+				<div className="sticky top-[calc(4rem+env(safe-area-inset-top))] z-30 -mx-4 self-start border-b bg-background px-4 pt-1 lg:top-24 lg:mx-0 lg:border-b-0 lg:p-0">
+					<div className="relative flex items-stretch gap-3 lg:gap-4">
 						<div
-							className="shrink-0 overflow-hidden rounded-xl border"
+							className="shrink-0 self-start overflow-hidden rounded-md border"
 							style={isTransparent ? CHECKER_STYLE : undefined}
 						>
 							<canvas
 								ref={canvasRef}
 								role="img"
 								aria-label="絵文字プレビュー（ドラッグで文字や画像を移動）"
-								className="block h-[min(48vw,12.5rem)] w-[min(48vw,12.5rem)] touch-none select-none sm:h-64 sm:w-64 lg:h-72 lg:w-72"
+								className="block h-[min(46vw,11.5rem)] w-[min(46vw,11.5rem)] touch-none select-none sm:h-64 sm:w-64 lg:h-56 lg:w-56 xl:h-80 xl:w-80"
 								{...gestures}
 								onPointerEnter={(e) => {
 									if (e.pointerType === "mouse") hoveringRef.current = true;
@@ -1114,57 +1150,75 @@ export function TextEditor({
 							/>
 						</div>
 
-						<div className="flex min-w-0 flex-col gap-3 lg:w-full lg:flex-row lg:items-center lg:justify-center">
-							{/* 実寸プレビュー */}
-							<div className="flex items-center gap-3">
-								<div
-									className="shrink-0 overflow-hidden rounded-md border"
-									style={isTransparent ? CHECKER_SMALL_STYLE : undefined}
+						<div className="flex min-w-0 flex-1 flex-col gap-2 lg:gap-3">
+							<div className="flex items-center gap-1">
+								<Button
+									variant="outline"
+									size="sm"
+									className="px-2.5"
+									onClick={history.undo}
+									disabled={!history.canUndo}
+									aria-label="元に戻す"
+									title="元に戻す (Ctrl+Z)"
 								>
-									<canvas
-										ref={miniCanvasRef}
-										role="img"
-										aria-label="実寸プレビュー（128px）"
-										className="block h-10 w-10 sm:h-16 sm:w-16"
-									/>
-								</div>
-								<div className="text-xs leading-relaxed text-muted-foreground">
-									<span className="hidden sm:inline">Slack 上での</span>
-									見え方
-									<br />
-									<span className="tabular-nums">
-										{outputFormat.toUpperCase()} · 128px
-									</span>
-								</div>
+									<Undo2 />
+								</Button>
+								<Button
+									variant="outline"
+									size="sm"
+									className="px-2.5"
+									onClick={history.redo}
+									disabled={!history.canRedo}
+									aria-label="やり直す"
+									title="やり直す (Ctrl+Shift+Z)"
+								>
+									<Redo2 />
+								</Button>
+								{selectionLabel && (
+									<button
+										type="button"
+										onClick={() => setSelectedId(null)}
+										aria-label={`選択を解除（${selectionLabel}）`}
+										className="ml-auto hidden h-9 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-xs hover:bg-accent sm:inline-flex lg:hidden xl:inline-flex"
+									>
+										{selectionLabel}
+										<X className="h-4 w-4" />
+									</button>
+								)}
 							</div>
-							{selectionLabel ? (
-								<button
-									type="button"
-									onClick={() => setSelectedId(null)}
-									aria-label={`選択を解除（${selectionLabel}）`}
-									className="self-start rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary transition hover:bg-primary/20 lg:self-center"
-								>
-									{selectionLabel} ✕
-								</button>
-							) : (
-								<p className="text-xs text-muted-foreground lg:hidden">
-									タップで選んでドラッグで移動
+							<div>
+								<p className="mb-1 text-xs text-muted-foreground lg:text-sm">
+									Slack での見え方
 								</p>
-							)}
+								<ChatPreview ref={chatPreviewRef} />
+							</div>
 						</div>
 
 						{isDragOver && (
-							<div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary backdrop-blur-[1px]">
+							<div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-md border-2 border-dashed border-foreground bg-brand font-bold text-brand-foreground">
 								<ImagePlus className="mr-2 h-5 w-5" />
-								ドロップして画像を追加
+								ここに落として画像を追加
 							</div>
 						)}
 					</div>
 
+					{invisibleTheme && (
+						<p
+							aria-live="polite"
+							className="mt-2 text-xs leading-relaxed lg:mt-3 lg:text-sm"
+						>
+							<strong>
+								{invisibleTheme === "dark" ? "暗い画面" : "明るい画面"}
+								の人には、ほとんど見えません。
+							</strong>
+							文字色を変えるか、背景色を付けてください。
+						</p>
+					)}
+
 					{/* モバイル用の設定セクション切り替え */}
 					<nav
 						aria-label="設定の切り替え"
-						className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] lg:hidden"
+						className="mt-2 grid grid-cols-5 lg:hidden"
 					>
 						{SETTINGS_SECTIONS.map(({ key, label }) => (
 							<button
@@ -1173,17 +1227,15 @@ export function TextEditor({
 								onClick={() => setMobileSection(key)}
 								aria-pressed={mobileSection === key}
 								className={cn(
-									"flex-auto shrink-0 rounded-full border px-3 py-1.5 text-sm font-medium transition",
+									"h-11 border-b-4 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
 									mobileSection === key
-										? "border-primary bg-primary text-primary-foreground"
-										: "bg-card text-muted-foreground hover:text-foreground",
+										? "border-brand font-bold"
+										: "border-transparent text-muted-foreground",
 								)}
 							>
 								{label}
 								{key === "image" && layers.length > 0 && (
-									<span className="ml-1 tabular-nums opacity-80">
-										{layers.length}
-									</span>
+									<span className="ml-1 tabular-nums">{layers.length}</span>
 								)}
 							</button>
 						))}
@@ -1191,256 +1243,143 @@ export function TextEditor({
 				</div>
 
 				{/* ==== 設定 ==== */}
-				<div className="space-y-7 pb-4">
-					{/* テキスト */}
-					<section className={cn("space-y-2", sectionClass("text"))}>
+				<div ref={settingsRef} className="space-y-6">
+					{/* 文字と見た目 */}
+					<section
+						data-section="text"
+						className={cn("space-y-3", sectionClass("text"))}
+					>
 						<div className="flex items-center justify-between">
-							<SectionLabel>テキスト</SectionLabel>
+							<label htmlFor="emoji-text" className="text-base font-bold">
+								文字
+							</label>
 							<span
 								className={cn(
 									"text-xs tabular-nums",
 									charCount >= TEXT_LIMITS.maxTotalChars
-										? "text-red-400 font-semibold"
+										? "font-bold text-destructive"
 										: "text-muted-foreground",
 								)}
 							>
-								{charCount}/{TEXT_LIMITS.maxTotalChars}文字 · {lineCount}/
+								{charCount}/{TEXT_LIMITS.maxTotalChars}文字・{lineCount}/
 								{TEXT_LIMITS.maxLines}行
 							</span>
 						</div>
 						<textarea
+							id="emoji-text"
 							value={text}
 							onChange={handleTextChange}
 							onCompositionStart={handleCompositionStart}
 							onCompositionEnd={handleCompositionEnd}
-							placeholder={
-								"テキストを入力\n（3行・各行6文字まで。空欄なら画像だけ）"
-							}
-							rows={3}
-							aria-label="絵文字のテキスト"
-							className={cn(
-								"w-full resize-none rounded-lg border border-input bg-background px-4 py-3 text-base leading-relaxed sm:text-lg",
-								"focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-								"placeholder:text-muted-foreground placeholder:text-sm",
-							)}
+							placeholder="例：おつかれさま（空のままなら画像だけの絵文字になります）"
+							rows={2}
+							className="block w-full resize-none rounded-md border border-input bg-background px-3.5 py-2.5 text-lg leading-snug [field-sizing:content] placeholder:text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						/>
-						<div className="space-y-1 pt-1">
-							<SliderRow
-								id="text-scale"
-								label="文字の大きさ"
-								value={textTransform.scale * 100}
-								min={TEXT_SCALE_LIMITS.min * 100}
-								max={TEXT_SCALE_LIMITS.max * 100}
-								unit="%"
-								onChange={(v) =>
-									setTextTransform((t) => ({ ...t, scale: v / 100 }))
-								}
-							/>
-							<SliderRow
-								id="text-rotation"
-								label="文字の回転"
-								value={textTransform.rotation}
-								min={-180}
-								max={180}
-								unit="°"
-								onChange={(v) =>
-									setTextTransform((t) => ({ ...t, rotation: v }))
-								}
-							/>
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<p className="text-xs text-muted-foreground">
-									プレビュー上で文字をドラッグして移動できます
-								</p>
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									onClick={() => setTextTransform(DEFAULT_TEXT_TRANSFORM)}
-									disabled={
-										textTransform.x === DEFAULT_TEXT_TRANSFORM.x &&
-										textTransform.y === DEFAULT_TEXT_TRANSFORM.y &&
-										textTransform.scale === DEFAULT_TEXT_TRANSFORM.scale &&
-										textTransform.rotation === DEFAULT_TEXT_TRANSFORM.rotation
+						{!text.includes("\n") && brokenText !== text && (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								onClick={() => setText(brokenText)}
+							>
+								<WrapText />
+								読みやすく改行する
+							</Button>
+						)}
+
+						<div className="space-y-2 pt-2">
+							<SectionLabel>見た目を選ぶ</SectionLabel>
+							<div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+								{EMOJI_TEMPLATES.map((look) => {
+									const isApplied = isLookApplied(look);
+									return (
+										<button
+											key={look.id}
+											type="button"
+											onClick={() => applyLook(look)}
+											aria-pressed={isApplied}
+											aria-label={`「${look.label}」の見本と同じ見た目にする`}
+											className={cn(
+												"overflow-hidden rounded-md border bg-white transition-shadow",
+												isApplied
+													? "ring-2 ring-foreground ring-offset-2 ring-offset-background"
+													: "hover:border-foreground",
+											)}
+										>
+											<EmojiThumb text={text.trim() || look.text} look={look} />
+										</button>
+									);
+								})}
+							</div>
+							<p className="text-xs text-muted-foreground">
+								選んだあとに、書体や色を変えられます。
+							</p>
+						</div>
+
+						<details className="group border-t pt-1">
+							<summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-md text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+								文字の大きさと傾きを調整する
+								<ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
+							</summary>
+							<div className="space-y-1 pb-2">
+								<SliderRow
+									id="text-scale"
+									label="大きさ"
+									value={textTransform.scale * 100}
+									min={TEXT_SCALE_LIMITS.min * 100}
+									max={TEXT_SCALE_LIMITS.max * 100}
+									unit="%"
+									onChange={(v) =>
+										setTextTransform((t) => ({ ...t, scale: v / 100 }))
 									}
-								>
-									<RotateCcw className="h-3.5 w-3.5" />
-									位置・大きさをリセット
-								</Button>
-							</div>
-						</div>
-					</section>
-
-					{/* フォント */}
-					<section className={cn("space-y-2.5", sectionClass("font"))}>
-						<SectionLabel>フォント</SectionLabel>
-						<div className="grid grid-cols-3 gap-2 xl:grid-cols-4">
-							{FONTS.map((font) => (
-								<button
-									key={font.value}
-									type="button"
-									onClick={() => setFontFamily(font.value)}
-									aria-pressed={fontFamily === font.value}
-									className={cn(
-										"flex flex-col items-center gap-0.5 rounded-lg border-2 px-1.5 py-2 transition",
-										fontFamily === font.value
-											? "border-primary bg-primary/5"
-											: "border-border hover:border-muted-foreground/50 hover:bg-muted/50",
-									)}
-								>
-									<span
-										className="text-xl leading-none"
-										style={{ fontFamily: `'${font.value}', sans-serif` }}
+								/>
+								<SliderRow
+									id="text-rotation"
+									label="傾き"
+									value={textTransform.rotation}
+									min={-180}
+									max={180}
+									unit="°"
+									onChange={(v) =>
+										setTextTransform((t) => ({ ...t, rotation: v }))
+									}
+								/>
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<p className="text-xs text-muted-foreground">
+										位置は、プレビューの文字をドラッグして動かせます。
+									</p>
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										onClick={() => setTextTransform(DEFAULT_TEXT_TRANSFORM)}
+										disabled={
+											textTransform.x === DEFAULT_TEXT_TRANSFORM.x &&
+											textTransform.y === DEFAULT_TEXT_TRANSFORM.y &&
+											textTransform.scale === DEFAULT_TEXT_TRANSFORM.scale &&
+											textTransform.rotation === DEFAULT_TEXT_TRANSFORM.rotation
+										}
 									>
-										あア
-									</span>
-									<span className="max-w-full truncate text-[10px] text-muted-foreground">
-										{font.label}
-									</span>
-								</button>
-							))}
-						</div>
-
-						<div className="flex flex-wrap gap-x-6 gap-y-2 pt-1">
-							<div className="flex items-center gap-2">
-								<Label className="text-xs text-muted-foreground">太さ</Label>
-								<SegmentedControl
-									ariaLabel="文字の太さ"
-									value={fontWeight}
-									onChange={setFontWeight}
-									options={FONT_WEIGHTS.map((fw) => [fw.value, fw.label])}
-								/>
-							</div>
-							<div className="flex items-center gap-2">
-								<Label className="text-xs text-muted-foreground">揃え</Label>
-								<SegmentedControl
-									ariaLabel="文字揃え"
-									value={textAlign}
-									onChange={setTextAlign}
-									options={TEXT_ALIGNS.map((a) => [
-										a.value,
-										a.label.replace("揃え", ""),
-									])}
-								/>
-							</div>
-						</div>
-					</section>
-
-					{/* カラー */}
-					<section className={cn("space-y-3", sectionClass("color"))}>
-						<SectionLabel>カラー</SectionLabel>
-						<div className="space-y-1.5">
-							<div className="flex items-center gap-3">
-								<Label className="text-xs text-muted-foreground">文字色</Label>
-								<SegmentedControl
-									ariaLabel="文字色の種類"
-									value={colorMode}
-									onChange={setColorMode}
-									options={[
-										["solid", "単色"],
-										["gradient", "グラデーション"],
-									]}
-								/>
-							</div>
-							{colorMode === "solid" ? (
-								<ColorPicker
-									value={textColor}
-									onChange={setTextColor}
-									label="文字色"
-								/>
-							) : (
-								<div className="space-y-2.5 rounded-lg border p-3">
-									<div className="flex items-center gap-3">
-										<Label className="text-xs text-muted-foreground">
-											向き
-										</Label>
-										<SegmentedControl
-											ariaLabel="グラデーションの向き"
-											value={gradientDirection}
-											onChange={setGradientDirection}
-											options={[
-												["vertical", "上 → 下"],
-												["horizontal", "左 → 右"],
-											]}
-										/>
-										{/* グラデーションのプレビュー */}
-										<span
-											aria-hidden="true"
-											className="ml-auto h-7 w-14 rounded-md border"
-											style={{
-												background: `linear-gradient(${
-													gradientDirection === "vertical"
-														? "to bottom"
-														: "to right"
-												}, ${gradientFrom}, ${gradientTo})`,
-											}}
-										/>
-									</div>
-									<div className="space-y-1">
-										<Label className="text-xs text-muted-foreground">
-											開始色
-											{gradientDirection === "vertical" ? "（上）" : "（左）"}
-										</Label>
-										<ColorPicker
-											value={gradientFrom}
-											onChange={setGradientFrom}
-											label="開始色"
-										/>
-									</div>
-									<div className="space-y-1">
-										<Label className="text-xs text-muted-foreground">
-											終了色
-											{gradientDirection === "vertical" ? "（下）" : "（右）"}
-										</Label>
-										<ColorPicker
-											value={gradientTo}
-											onChange={setGradientTo}
-											label="終了色"
-										/>
-									</div>
+										<RotateCcw />
+										最初の位置に戻す
+									</Button>
 								</div>
-							)}
-						</div>
-						<div className="space-y-1.5">
-							<Label className="text-xs text-muted-foreground">
-								背景色
-								{isTransparent && (
-									<span className="ml-2 text-muted-foreground/70">
-										（透明で書き出されます）
-									</span>
-								)}
-							</Label>
-							<ColorPicker
-								value={backgroundColor}
-								onChange={setBackgroundColor}
-								allowTransparent
-								label="背景色"
-							/>
-						</div>
+							</div>
+						</details>
 					</section>
 
-					{/* 画像 */}
-					<div className={sectionClass("image")}>
-						<ImageLayersPanel
-							layers={layers}
-							selectedId={selectedLayer?.id ?? null}
-							onSelect={selectTarget}
-							onAddFiles={addImageFiles}
-							onUpdate={updateLayer}
-							onRemove={removeLayer}
-							onMove={(id, to) => setLayers((prev) => moveLayer(prev, id, to))}
-							isLoading={isAddingImages}
-						/>
-					</div>
-
-					{/* アニメーション */}
-					<section className={cn("space-y-2.5", sectionClass("anim"))}>
-						<div className="flex items-center justify-between">
-							<SectionLabel>アニメーション</SectionLabel>
+					{/* 動き */}
+					<section
+						data-section="anim"
+						className={cn("scroll-mt-20 space-y-3", sectionClass("anim"))}
+					>
+						<div className="flex items-baseline justify-between gap-3">
+							<SectionLabel>動き</SectionLabel>
 							<span className="text-xs text-muted-foreground">
-								選ぶと GIF で書き出されます
+								動かすと GIF になります
 							</span>
 						</div>
-						<div className="grid grid-cols-3 gap-1.5 min-[480px]:grid-cols-4">
+						<div className="grid grid-cols-3 gap-2 min-[480px]:grid-cols-4 xl:grid-cols-6">
 							{(
 								[
 									[null, "なし"],
@@ -1452,21 +1391,20 @@ export function TextEditor({
 								<button
 									key={key ?? "none"}
 									type="button"
-									onClick={() => setAnimationType(key)}
+									onClick={() => chooseAnimation(key)}
 									aria-pressed={animationType === key}
 									className={cn(
-										"flex min-h-10 items-center justify-center rounded-lg border-2 px-2 py-2 text-xs font-medium transition",
-										animationType === key
-											? "border-primary bg-primary/5"
-											: "border-border hover:border-muted-foreground/50 hover:bg-muted/50",
+										"min-h-11 px-1 text-xs min-[380px]:text-sm",
+										choiceClass(animationType === key),
+										animationType === key && "font-bold",
 									)}
 								>
-									<span className="truncate">{label}</span>
+									{label}
 								</button>
 							))}
 						</div>
 						{layers.length > 0 && (
-							<div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+							<div className="flex items-center justify-between gap-3">
 								<Label
 									htmlFor="animate-images"
 									className="cursor-pointer text-sm"
@@ -1481,6 +1419,170 @@ export function TextEditor({
 							</div>
 						)}
 					</section>
+
+					{/* 書体 */}
+					<section
+						data-section="font"
+						className={cn("scroll-mt-20 space-y-3", sectionClass("font"))}
+					>
+						<SectionLabel>書体</SectionLabel>
+						<div className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-6">
+							{FONTS.map((font) => (
+								<FontButton
+									key={font.value}
+									font={font}
+									sample={sampleText}
+									isSelected={fontFamily === font.value}
+									onSelect={() => setFontFamily(font.value)}
+								/>
+							))}
+						</div>
+
+						<div className="flex flex-wrap gap-x-6 gap-y-3 pt-1">
+							{weightOptions.length > 0 ? (
+								<div className="flex items-center gap-2.5">
+									<span className="text-sm">太さ</span>
+									<SegmentedControl
+										ariaLabel="文字の太さ"
+										value={
+											weightOptions.some((w) => w.value === fontWeight)
+												? fontWeight
+												: "700"
+										}
+										onChange={setFontWeight}
+										options={weightOptions.map((fw) => [fw.value, fw.label])}
+									/>
+								</div>
+							) : (
+								<p className="flex min-h-10 items-center text-sm text-muted-foreground sm:min-h-9">
+									この書体の太さは1種類です。
+								</p>
+							)}
+							<div className="flex items-center gap-2.5">
+								<span className="text-sm">揃え</span>
+								<SegmentedControl
+									ariaLabel="文字揃え"
+									value={textAlign}
+									onChange={setTextAlign}
+									options={TEXT_ALIGNS.map((a) => [
+										a.value,
+										a.label.replace("揃え", ""),
+									])}
+								/>
+							</div>
+						</div>
+					</section>
+
+					{/* 色 */}
+					<section
+						data-section="color"
+						className={cn("scroll-mt-20 space-y-5", sectionClass("color"))}
+					>
+						<div className="space-y-3">
+							<div className="flex flex-wrap items-center justify-between gap-3">
+								<SectionLabel>文字の色</SectionLabel>
+								<SegmentedControl
+									ariaLabel="文字色の種類"
+									value={colorMode}
+									onChange={setColorMode}
+									options={[
+										["solid", "1色"],
+										["gradient", "グラデーション"],
+									]}
+								/>
+							</div>
+							{colorMode === "solid" ? (
+								<ColorPicker
+									value={textColor}
+									onChange={setTextColor}
+									label="文字の色"
+								/>
+							) : (
+								<div className="space-y-4">
+									<div className="flex items-center gap-3">
+										<SegmentedControl
+											ariaLabel="グラデーションの向き"
+											value={gradientDirection}
+											onChange={setGradientDirection}
+											options={[
+												["vertical", "上から下へ"],
+												["horizontal", "左から右へ"],
+											]}
+										/>
+										{/* グラデーションのプレビュー */}
+										<span
+											aria-hidden="true"
+											className="h-9 flex-1 rounded-md border"
+											style={{
+												background: `linear-gradient(${
+													gradientDirection === "vertical"
+														? "to bottom"
+														: "to right"
+												}, ${gradientFrom}, ${gradientTo})`,
+											}}
+										/>
+									</div>
+									<div className="space-y-2">
+										<p className="text-sm">
+											{gradientDirection === "vertical" ? "上の色" : "左の色"}
+										</p>
+										<ColorPicker
+											value={gradientFrom}
+											onChange={setGradientFrom}
+											label={
+												gradientDirection === "vertical" ? "上の色" : "左の色"
+											}
+										/>
+									</div>
+									<div className="space-y-2">
+										<p className="text-sm">
+											{gradientDirection === "vertical" ? "下の色" : "右の色"}
+										</p>
+										<ColorPicker
+											value={gradientTo}
+											onChange={setGradientTo}
+											label={
+												gradientDirection === "vertical" ? "下の色" : "右の色"
+											}
+										/>
+									</div>
+								</div>
+							)}
+						</div>
+						<div className="space-y-3">
+							<div className="flex items-baseline justify-between gap-3">
+								<SectionLabel>背景の色</SectionLabel>
+								{isTransparent && (
+									<span className="text-xs text-muted-foreground">
+										いまは透明です
+									</span>
+								)}
+							</div>
+							<ColorPicker
+								value={backgroundColor}
+								onChange={setBackgroundColor}
+								allowTransparent
+								label="背景の色"
+							/>
+						</div>
+					</section>
+
+					{/* 画像 */}
+					<div
+						data-section="image"
+						className={cn("scroll-mt-20", sectionClass("image"))}
+					>
+						<ImageLayersPanel
+							layers={layers}
+							selectedId={selectedLayer?.id ?? null}
+							onSelect={selectTarget}
+							onAddFiles={addImageFiles}
+							onUpdate={updateLayer}
+							onRemove={removeLayer}
+							onMove={(id, to) => setLayers((prev) => moveLayer(prev, id, to))}
+							isLoading={isAddingImages}
+						/>
+					</div>
 				</div>
 			</div>
 
@@ -1490,24 +1592,78 @@ export function TextEditor({
 						<span className="hidden sm:inline-flex">
 							<ShortcutHelp shortcuts={TEXT_SHORTCUTS} enabled={active} />
 						</span>
-						<span className="hidden truncate text-xs text-muted-foreground sm:block">
+						<span className="hidden truncate text-sm text-muted-foreground md:block">
 							{animationType
-								? `GIF · ${ANIM_CONFIGS[animationType].label}`
-								: "PNG · 静止画"}
+								? `動く画像（GIF）・${ANIM_CONFIGS[animationType].label}`
+								: "動かない画像（PNG）"}
 						</span>
 					</>
 				}
-				downloadLabel={`${outputFormat.toUpperCase()} ダウンロード`}
 				onDownload={handleDownload}
 				isBusy={isGeneratingGif}
-				onSave={save.openSaveForm}
+				onSave={handleOpenSave}
 			/>
 
+			<DownloadedDialog
+				file={downloads.file}
+				open={downloads.showSteps}
+				onOpenChange={downloads.setShowSteps}
+			/>
 			<SaveDialogs
 				save={save}
 				onSubmit={handleSaveSubmit}
-				busyLabel={isGeneratingGif ? "GIF生成中..." : undefined}
+				busyLabel={isGeneratingGif ? "GIF を作成中..." : undefined}
 			/>
 		</div>
+	);
+}
+
+/** 書体を選ぶタイル。いま打っている文字で見せる */
+function FontButton({
+	font,
+	sample,
+	isSelected,
+	onSelect,
+}: {
+	font: EmojiFont;
+	sample: string;
+	isSelected: boolean;
+	onSelect: () => void;
+}) {
+	const ref = useRef<HTMLButtonElement>(null);
+	// 書体の一覧が画面に出てくるまで、フォントを読み込まない
+	useEffect(() => {
+		const button = ref.current;
+		if (!button) return;
+		const observer = new IntersectionObserver((entries) => {
+			if (!entries.some((e) => e.isIntersecting)) return;
+			observer.disconnect();
+			loadEmojiFont(font.value, "400", sample);
+		});
+		observer.observe(button);
+		return () => observer.disconnect();
+	}, [font.value, sample]);
+
+	return (
+		<button
+			ref={ref}
+			type="button"
+			onClick={onSelect}
+			aria-pressed={isSelected}
+			title={font.value}
+			className={cn(
+				"flex min-w-0 flex-col items-center gap-1 px-1 pb-1.5 pt-2.5",
+				choiceClass(isSelected),
+			)}
+		>
+			<span
+				aria-hidden="true"
+				className="text-2xl leading-none"
+				style={{ fontFamily: `'${font.value}', sans-serif` }}
+			>
+				{sample}
+			</span>
+			<span className="max-w-full truncate text-xs">{font.label}</span>
+		</button>
 	);
 }

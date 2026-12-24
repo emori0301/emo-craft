@@ -1,19 +1,22 @@
 /**
- * テキスト絵文字のプリセットテンプレート。
- * ホームのギャラリーから 1 クリックでエディターに流し込む。
- * （MVP はハードコード。DB の EmojiTemplate 活用は将来対応）
+ * 言葉と見た目を組み合わせた見本。
+ * トップでは見本として並べ、エディターでは打った文字に見た目だけを当てる。
  */
 
-export type EmojiTextTemplate = {
-	id: string;
-	/** 一覧に表示する名前 */
-	label: string;
-	text: string;
+export type EmojiLook = {
 	fontFamily: string;
 	fontWeight: string;
+	/** 単色かグラデーション（serializeTextColor の形式） */
 	textColor: string;
 	/** 空文字は透明背景 */
 	backgroundColor: string;
+};
+
+export type EmojiTextTemplate = EmojiLook & {
+	id: string;
+	/** 読み上げや説明に使う名前 */
+	label: string;
+	text: string;
 };
 
 export const EMOJI_TEMPLATES: EmojiTextTemplate[] = [
@@ -106,6 +109,24 @@ export const EMOJI_TEMPLATES: EmojiTextTemplate[] = [
 		fontWeight: "700",
 		textColor: "#059669",
 		backgroundColor: "",
+	},
+	{
+		id: "yusho",
+		label: "優勝",
+		text: "優勝",
+		fontFamily: "Reggae One",
+		fontWeight: "400",
+		textColor: "gradient:vertical:#f59e0b:#dc2626",
+		backgroundColor: "",
+	},
+	{
+		id: "kakunin",
+		label: "確認中",
+		text: "確認\n中",
+		fontFamily: "Zen Kaku Gothic New",
+		fontWeight: "900",
+		textColor: "#ffd028",
+		backgroundColor: "#1a1a1a",
 	},
 ];
 

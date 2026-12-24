@@ -1,22 +1,49 @@
 /** テキストエディターの静的設定（フォント・アニメーション定義） */
 
-export const FONTS = [
-	{ value: "Noto Sans JP", label: "Noto Sans JP" },
-	{ value: "Noto Serif JP", label: "Noto Serif JP" },
-	{ value: "M PLUS Rounded 1c", label: "Mプラスラウンド1c" },
-	{ value: "Kosugi Maru", label: "こすぎ丸" },
-	{ value: "Zen Maru Gothic", label: "ゼン・マル・ゴシック" },
-	{ value: "Zen Kaku Gothic New", label: "ゼン・カク・ゴシック New" },
-	{ value: "BIZ UDPGothic", label: "BIZ UDPゴシック" },
-	{ value: "DotGothic16", label: "ドットゴシック16" },
-	{ value: "Dela Gothic One", label: "デラゴシック" },
-	{ value: "Hachi Maru Pop", label: "はちまるポップ" },
-	{ value: "Zen Antique", label: "ゼン・アンティーク" },
-	{ value: "Kaisei Decol", label: "カイセイデコール" },
-	{ value: "New Tegomin", label: "ニューテゴミン" },
-	{ value: "Yomogi", label: "よもぎ" },
-	{ value: "Reggae One", label: "レゲエ" },
-	{ value: "RocknRoll One", label: "ロックンロール" },
+export type EmojiFont = {
+	value: string;
+	/** どんな見た目かが伝わる名前（正式な書体名は title で見せる） */
+	label: string;
+	/** 配信されている太さ */
+	weights: readonly string[];
+	/**
+	 * もともと極太のフォント。ブラウザが太字を合成すると
+	 * 字の隙間が潰れて読めなくなるため、常に標準で描く。
+	 */
+	isHeavy?: boolean;
+};
+
+const ALL_WEIGHTS = ["400", "700", "900"] as const;
+const TWO_WEIGHTS = ["400", "700"] as const;
+const ONE_WEIGHT = ["400"] as const;
+
+export const FONTS: EmojiFont[] = [
+	{ value: "Noto Sans JP", label: "ゴシック", weights: ALL_WEIGHTS },
+	{ value: "Noto Serif JP", label: "明朝", weights: ALL_WEIGHTS },
+	{ value: "M PLUS Rounded 1c", label: "丸ゴシック", weights: ALL_WEIGHTS },
+	{ value: "Kosugi Maru", label: "こすぎ丸", weights: ONE_WEIGHT },
+	{ value: "Zen Maru Gothic", label: "やわらか丸", weights: ALL_WEIGHTS },
+	{ value: "Zen Kaku Gothic New", label: "すっきり角", weights: ALL_WEIGHTS },
+	{ value: "BIZ UDPGothic", label: "読みやすい", weights: TWO_WEIGHTS },
+	{ value: "DotGothic16", label: "ドット", weights: ONE_WEIGHT },
+	{
+		value: "Dela Gothic One",
+		label: "デラ極太",
+		weights: ONE_WEIGHT,
+		isHeavy: true,
+	},
+	{ value: "Hachi Maru Pop", label: "丸文字", weights: ONE_WEIGHT },
+	{ value: "Zen Antique", label: "アンティーク", weights: ONE_WEIGHT },
+	{ value: "Kaisei Decol", label: "飾り明朝", weights: TWO_WEIGHTS },
+	{ value: "New Tegomin", label: "手書き明朝", weights: ONE_WEIGHT },
+	{ value: "Yomogi", label: "手書き", weights: ONE_WEIGHT },
+	{ value: "Reggae One", label: "レゲエ", weights: ONE_WEIGHT, isHeavy: true },
+	{
+		value: "RocknRoll One",
+		label: "ロック",
+		weights: ONE_WEIGHT,
+		isHeavy: true,
+	},
 ];
 
 export const FONT_WEIGHTS = [
@@ -24,6 +51,29 @@ export const FONT_WEIGHTS = [
 	{ value: "700", label: "太字" },
 	{ value: "900", label: "極太" },
 ];
+
+/** canvas に指定する太さ */
+export function resolveFontWeight(fontFamily: string, weight: string): string {
+	return FONTS.find((f) => f.value === fontFamily)?.isHeavy ? "400" : weight;
+}
+
+/** 読み込むフォントファイルの太さ（配信されている中で、指定以下の最も太いもの） */
+export function availableFontWeight(
+	fontFamily: string,
+	weight: string,
+): string {
+	const weights = FONTS.find((f) => f.value === fontFamily)?.weights ?? [];
+	return weights.findLast((w) => Number(w) <= Number(weight)) ?? "400";
+}
+
+/** そのフォントで見た目が変わる太さだけを選択肢にする */
+export function fontWeightOptions(fontFamily: string) {
+	const font = FONTS.find((f) => f.value === fontFamily);
+	if (font?.isHeavy) return [];
+	return FONT_WEIGHTS.filter(
+		(w) => w.value !== "900" || font?.weights.includes("900"),
+	);
+}
 
 export type TextAlign = "left" | "center" | "right";
 export const TEXT_ALIGNS: { value: TextAlign; label: string }[] = [
@@ -164,4 +214,63 @@ export function trimToLimit(val: string): string {
 			{ lines: [], total: 0 },
 		);
 	return lines.join("\n");
+}
+
+/** 行頭に置くと読みにくい文字（小さいかな・長音・句読点など） */
+const NO_LINE_START =
+	/[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮー〜、。，．！？!?…]/;
+
+/** 半角は全角の半分の幅として数える */
+const charWidth = (c: string) => (/[ -~｡-ﾟ]/.test(c) ? 0.5 : 1);
+
+/**
+ * 1行で打たれた文字を、正方形に収めたときに読みやすい行に分ける。
+ * すでに改行があれば、打った人の意図を優先して分け直さない。
+ */
+export function autoLineBreak(val: string): string {
+	const text = val.trim();
+	if (text.includes("\n")) return trimToLimit(text);
+
+	const words = text.split(/[\s\u3000]+/).filter(Boolean);
+	if (words.length > 1 && words.length <= TEXT_LIMITS.maxLines) {
+		return trimToLimit(words.join("\n"));
+	}
+
+	const chars = [...words.join("")].slice(0, TEXT_LIMITS.maxTotalChars);
+	const width = chars.reduce((sum, c) => sum + charWidth(c), 0);
+	const isLatin = chars.every((c) => charWidth(c) < 1);
+	// 「最高！」のように記号で終わる短い言葉は、分けるとかえって読みにくい
+	const isShortWithMark = width <= 3 && NO_LINE_START.test(chars.at(-1) ?? "");
+	if (
+		width <= 2 ||
+		isShortWithMark ||
+		(isLatin && chars.length <= TEXT_LIMITS.maxCharsPerLine)
+	) {
+		return chars.join("");
+	}
+
+	const lineCount = width <= 6 ? 2 : 3;
+	const lines: string[] = [];
+	let start = 0;
+	for (let rest = lineCount; rest > 0; rest--) {
+		let end = start + Math.ceil((chars.length - start) / rest);
+		// 行頭に来ると読みにくい文字は、前後どちらかの行にまとめる
+		if (chars[end] && NO_LINE_START.test(chars[end])) {
+			if (end - 1 > start && !NO_LINE_START.test(chars[end - 1])) end -= 1;
+			else if (end + 1 - start <= TEXT_LIMITS.maxCharsPerLine) end += 1;
+		}
+		lines.push(chars.slice(start, end).join(""));
+		start = end;
+	}
+	return trimToLimit(lines.filter(Boolean).join("\n"));
+}
+
+/**
+ * 入力欄の値を制限に収める。1行のまま上限を超えたら、
+ * 黙って切り捨てずに次の行へ送る。
+ */
+export function fitTypedText(val: string): string {
+	return !val.includes("\n") && val.length > TEXT_LIMITS.maxCharsPerLine
+		? autoLineBreak(val)
+		: trimToLimit(val);
 }

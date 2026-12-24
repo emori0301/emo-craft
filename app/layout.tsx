@@ -1,13 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
 import { Footer } from "@/components/layout/footer";
 import { Header } from "@/components/layout/header";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/sonner";
 import { TRPCReactProvider } from "@/lib/trpc/react";
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
 
@@ -18,11 +15,11 @@ export const metadata: Metadata = {
 		template: "%s | emoCraft",
 	},
 	description:
-		"テキストやピクセルアートから Slack 用のカスタム絵文字を簡単に作成。アニメーション GIF にも対応。",
+		"言葉を打つだけで Slack のカスタム絵文字が作れます。写真やドット絵、動く GIF にも対応。ログインなしで使えます。",
 	openGraph: {
 		title: "emoCraft — Slack絵文字メーカー",
 		description:
-			"テキストやピクセルアートから Slack 用のカスタム絵文字を簡単に作成。アニメーション GIF にも対応。",
+			"言葉を打つだけで Slack のカスタム絵文字が作れます。写真やドット絵、動く GIF にも対応。ログインなしで使えます。",
 		url: appUrl,
 		siteName: "emoCraft",
 		locale: "ja_JP",
@@ -31,8 +28,7 @@ export const metadata: Metadata = {
 	twitter: {
 		card: "summary",
 		title: "emoCraft — Slack絵文字メーカー",
-		description:
-			"テキストやピクセルアートから Slack 用のカスタム絵文字を簡単に作成。",
+		description: "言葉を打つだけで Slack のカスタム絵文字が作れます。",
 	},
 };
 
@@ -42,15 +38,10 @@ export const viewport: Viewport = {
 	// iPhone のノッチ / ホームインジケーター領域まで使い、safe-area で余白を取る
 	viewportFit: "cover",
 	themeColor: [
-		{ media: "(prefers-color-scheme: light)", color: "#f6f6f8" },
-		{ media: "(prefers-color-scheme: dark)", color: "#111113" },
+		{ media: "(prefers-color-scheme: light)", color: "#ffffff" },
+		{ media: "(prefers-color-scheme: dark)", color: "#171717" },
 	],
 };
-
-// ブランドロゴ用フォントのみグローバルに読み込む。
-// エディター用の16フォントは app/editor/layout.tsx でのみ読み込む。
-const BRAND_FONT_URL =
-	"https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;900&display=swap";
 
 export default function RootLayout({
 	children,
@@ -64,9 +55,8 @@ export default function RootLayout({
 					href="https://fonts.gstatic.com"
 					crossOrigin=""
 				/>
-				<link href={BRAND_FONT_URL} rel="stylesheet" />
 			</head>
-			<body className={`${inter.variable} font-sans`}>
+			<body className="font-sans">
 				<ThemeProvider
 					attribute="class"
 					defaultTheme="system"
@@ -76,7 +66,7 @@ export default function RootLayout({
 					<TRPCReactProvider>
 						<div className="flex min-h-dvh flex-col">
 							<Header />
-							<main className="flex-1">{children}</main>
+							<main className="flex-1 overflow-x-clip">{children}</main>
 							<Footer />
 						</div>
 						<Toaster />

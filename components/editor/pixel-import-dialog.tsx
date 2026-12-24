@@ -55,7 +55,7 @@ function GridPreview({ grid }: { grid: string[][] }) {
 			ref={ref}
 			role="img"
 			aria-label="変換結果のプレビュー"
-			className="block h-48 w-48 rounded-lg border sm:h-56 sm:w-56"
+			className="block h-48 w-48 rounded-md border sm:h-56 sm:w-56"
 			style={{ ...CHECKER_SMALL_STYLE, imageRendering: "pixelated" }}
 		/>
 	);
@@ -109,7 +109,7 @@ export function PixelImportDialog({
 					<DialogTitle>画像をドット絵にする</DialogTitle>
 					<DialogDescription>
 						{gridSize}×{gridSize}
-						のキャンバスに変換して、いま選んでいるフレームに取り込みます。
+						のキャンバスに変換して、いま選んでいるコマに取り込みます。
 					</DialogDescription>
 				</DialogHeader>
 
@@ -119,7 +119,7 @@ export function PixelImportDialog({
 
 				<div className="space-y-3">
 					<div className="space-y-1.5">
-						<Label className="text-xs text-muted-foreground">変換方法</Label>
+						<Label>変換方法</Label>
 						<SegmentedControl
 							ariaLabel="変換方法"
 							value={mode}
@@ -132,7 +132,7 @@ export function PixelImportDialog({
 						/>
 					</div>
 					<div className="space-y-1.5">
-						<Label className="text-xs text-muted-foreground">色の数</Label>
+						<Label>色の数</Label>
 						<SegmentedControl
 							ariaLabel="色の数"
 							value={colors}
@@ -144,7 +144,7 @@ export function PixelImportDialog({
 							色を減らすほど、輪郭の中間色（にじみ）が消えてくっきりします
 						</p>
 					</div>
-					<div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
+					<div className="flex items-center justify-between gap-3 ">
 						<Label htmlFor="import-transparent" className="cursor-pointer">
 							白い背景を透明にする
 							<span className="block text-xs font-normal text-muted-foreground">

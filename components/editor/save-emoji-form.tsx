@@ -3,7 +3,6 @@
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
 
 interface SaveEmojiFormProps {
 	saveName: string;
@@ -15,8 +14,6 @@ interface SaveEmojiFormProps {
 	isSaving: boolean;
 	/** 保存中よりさらに前段の処理中表示（GIF 生成中など） */
 	busyLabel?: string;
-	labelClassName?: string;
-	inputClassName?: string;
 }
 
 /** テキスト/ピクセル両エディター共通の保存フォーム */
@@ -29,12 +26,10 @@ export function SaveEmojiForm({
 	onCancel,
 	isSaving,
 	busyLabel,
-	labelClassName,
-	inputClassName,
 }: SaveEmojiFormProps) {
 	return (
 		<form
-			className="space-y-3 p-3 rounded-lg border bg-muted/50"
+			className="space-y-5"
 			onSubmit={(e) => {
 				// Enter キーでも保存できるようにする
 				e.preventDefault();
@@ -42,44 +37,50 @@ export function SaveEmojiForm({
 			}}
 		>
 			<div className="space-y-1.5">
-				<Label htmlFor="save-emoji-name" className={labelClassName}>
-					名前
-				</Label>
+				<Label htmlFor="save-emoji-name">名前</Label>
 				<input
 					id="save-emoji-name"
 					type="text"
 					value={saveName}
 					onChange={(e) => onSaveNameChange(e.target.value)}
-					placeholder="emoji_name"
-					className={cn(
-						"w-full rounded-md border px-3 py-2 text-sm bg-background",
-						inputClassName,
-					)}
+					placeholder="例：おつかれさま"
+					className="h-11 w-full rounded-md border border-input bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					maxLength={50}
 					autoComplete="off"
 					enterKeyHint="done"
 				/>
 			</div>
-			<div className="flex items-center justify-between">
-				<Label htmlFor="save-emoji-public" className={labelClassName}>
-					公開
-				</Label>
+			<div className="flex items-start justify-between gap-4">
+				<div className="space-y-1.5">
+					<Label htmlFor="save-emoji-public" className="cursor-pointer">
+						トップページで公開する
+					</Label>
+					<p
+						id="save-emoji-public-note"
+						className="text-xs leading-relaxed text-muted-foreground"
+					>
+						{savePublic
+							? "「みんなの絵文字」に画像と名前が載り、誰でも見たりダウンロードしたりできます。あなたの名前は出ません。"
+							: "自分だけが見られます。"}
+					</p>
+				</div>
 				<Switch
 					id="save-emoji-public"
+					aria-describedby="save-emoji-public-note"
 					checked={savePublic}
 					onCheckedChange={onSavePublicChange}
 				/>
 			</div>
-			<div className="flex gap-2">
+			<div className="flex justify-end gap-2">
+				<Button type="button" variant="ghost" onClick={onCancel}>
+					キャンセル
+				</Button>
 				<Button
 					type="submit"
 					disabled={!saveName.trim() || isSaving || !!busyLabel}
-					className="flex-1"
+					className="min-w-28"
 				>
-					{busyLabel ?? (isSaving ? "保存中..." : "保存")}
-				</Button>
-				<Button type="button" variant="ghost" onClick={onCancel}>
-					キャンセル
+					{busyLabel ?? (isSaving ? "保存中..." : "保存する")}
 				</Button>
 			</div>
 		</form>

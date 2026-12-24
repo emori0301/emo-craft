@@ -1,10 +1,11 @@
 "use client";
 
-import { Download, Loader2, Pencil, Trash2 } from "lucide-react";
+import { Download, Globe, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { DeleteAccount } from "@/components/account/delete-account";
+import { SlackSteps } from "@/components/slack-steps";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -16,10 +17,18 @@ import {
 	AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+	Dialog,
+	DialogContent,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { authClient } from "@/lib/auth/client";
 import { api } from "@/lib/trpc/react";
+
+const GRID_CLASS =
+	"grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5";
 
 export default function MyEmojisPage() {
 	const { data: session, isPending: sessionPending } = authClient.useSession();
@@ -47,6 +56,8 @@ export default function MyEmojisPage() {
 		name: string;
 	} | null>(null);
 
+	const [stepsOpen, setStepsOpen] = useState(false);
+
 	const handleDeleteConfirmed = async () => {
 		if (!deleteTarget) return;
 		const { id, name } = deleteTarget;
@@ -68,161 +79,200 @@ export default function MyEmojisPage() {
 		return (
 			<div className="container px-4 py-6 sm:py-8">
 				<Skeleton className="h-10 w-48 mb-8" />
-				<Skeleton className="h-64 w-full rounded-xl" />
+				<Skeleton className="h-64 w-full rounded-md" />
 			</div>
 		);
 	}
 
 	if (!session?.user) {
 		return (
-			<div className="container px-4 py-6 sm:py-8">
-				<div className="mb-8">
-					<h1 className="mb-2 text-2xl font-bold sm:text-4xl">マイ絵文字</h1>
-					<p className="text-muted-foreground">
-						ログインして絵文字を保存・管理しましょう
+			<div className="container px-4 py-10 sm:py-16">
+				<div className="max-w-lg">
+					<h1 className="text-2xl font-bold sm:text-3xl">マイ絵文字</h1>
+					<p className="mt-4 leading-relaxed">
+						ログインすると、作った絵文字を保存しておき、あとからダウンロードし直したり、直して使い回したりできます。
 					</p>
-				</div>
-				<Card>
-					<CardContent className="py-12 text-center">
+					<p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+						作ってダウンロードするだけなら、ログインはいりません。
+					</p>
+					<div className="mt-7 flex flex-col gap-3 sm:flex-row">
 						<Button
-							onClick={() => authClient.signIn.social({ provider: "google" })}
+							onClick={() =>
+								authClient.signIn.social({
+									provider: "google",
+									callbackURL: "/my-emojis",
+								})
+							}
 							size="lg"
 						>
 							Googleでログイン
 						</Button>
-					</CardContent>
-				</Card>
+						<Button asChild variant="outline" size="lg">
+							<Link href="/editor">ログインせずに作る</Link>
+						</Button>
+					</div>
+					<Link
+						href="/privacy"
+						className="mt-5 inline-block text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+					>
+						ログインで受け取る情報について
+					</Link>
+				</div>
 			</div>
 		);
 	}
 
 	return (
-		<div className="container px-4 py-6 sm:py-8">
-			<div className="mb-6 flex items-center justify-between gap-3 sm:mb-8">
-				<h1 className="text-2xl font-bold sm:text-4xl">マイ絵文字</h1>
-				<Button asChild>
-					<Link href="/editor">+ 新規作成</Link>
+		<div className="container px-4 py-6 sm:py-10">
+			<div className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3 sm:mb-8">
+				<h1 className="text-2xl font-bold sm:text-3xl">マイ絵文字</h1>
+				{!!emojis?.length && (
+					<button
+						type="button"
+						onClick={() => setStepsOpen(true)}
+						className="order-last text-sm underline underline-offset-4 sm:order-none"
+					>
+						Slack に追加する手順
+					</button>
+				)}
+				<Button asChild className="ml-auto">
+					<Link href="/editor">
+						<Plus />
+						新しく作る
+					</Link>
 				</Button>
 			</div>
 
-			<Card>
-				<CardHeader>
-					<CardTitle>保存済み絵文字</CardTitle>
-				</CardHeader>
-				<CardContent className="px-3 sm:px-6">
-					{isLoading ? (
-						<div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5">
-							{Array.from({ length: 10 }, (_, i) => `sk-${i}`).map((key) => (
-								<Skeleton key={key} className="h-40 rounded-xl" />
-							))}
-						</div>
-					) : !emojis?.length ? (
-						<div className="flex flex-col items-center justify-center py-12 space-y-4">
-							<p className="text-muted-foreground">
-								絵文字を作成するとここに表示されます
-							</p>
-							<Button asChild>
-								<Link href="/editor">絵文字を作成</Link>
-							</Button>
-						</div>
-					) : (
-						<div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5">
-							{emojis.map((emoji) => {
-								const isGif = emoji.imageMimeType === "image/gif";
-								const imageUrl = `/api/images/${emoji.id}`;
-								return (
-									<div
-										key={emoji.id}
-										className="group relative flex flex-col items-center gap-2 p-3 rounded-xl border bg-muted/20 hover:bg-muted/50 transition-colors"
-									>
-										<img
-											src={imageUrl}
-											alt={emoji.name}
-											className="w-16 h-16 object-contain rounded"
-										/>
-
-										<span className="text-sm font-medium truncate max-w-full text-center">
-											{emoji.name}
-										</span>
-										<span
-											className={`text-xs px-2 py-0.5 rounded-full ${
-												emoji.isPublic
-													? "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-400"
-													: "bg-muted text-muted-foreground"
-											}`}
-										>
-											{emoji.isPublic ? "公開" : "非公開"}
-										</span>
-
-										{/* アクションボタン */}
-										<div className="flex gap-1 mt-1">
-											<Button
-												asChild
-												variant="outline"
-												size="sm"
-												className="h-9 w-9 p-0"
-											>
-												<a
-													href={imageUrl}
-													download={`${emoji.name}.${isGif ? "gif" : "png"}`}
-													title="ダウンロード"
-													aria-label={`「${emoji.name}」をダウンロード`}
-												>
-													<Download className="h-3.5 w-3.5" />
-												</a>
-											</Button>
-											<Button
-												asChild
-												variant="outline"
-												size="sm"
-												className="h-9 w-9 p-0"
-											>
-												<Link
-													href={`/editor?edit=${emoji.id}`}
-													title="編集"
-													aria-label={`「${emoji.name}」を編集`}
-												>
-													<Pencil className="h-3.5 w-3.5" />
-												</Link>
-											</Button>
-											<Button
-												variant="outline"
-												size="sm"
-												className="h-9 w-9 p-0 text-red-500 hover:text-red-600 hover:border-red-300"
-												title="削除"
-												aria-label={`「${emoji.name}」を削除`}
-												onClick={() =>
-													setDeleteTarget({ id: emoji.id, name: emoji.name })
-												}
-												disabled={deletingId === emoji.id}
-											>
-												{deletingId === emoji.id ? (
-													<Loader2 className="h-3.5 w-3.5 animate-spin" />
-												) : (
-													<Trash2 className="h-3.5 w-3.5" />
-												)}
-											</Button>
-										</div>
-									</div>
-								);
-							})}
-						</div>
-					)}
-					{hasNextPage && (
-						<div className="flex justify-center mt-6">
-							<Button
-								variant="outline"
-								onClick={() => fetchNextPage()}
-								disabled={isFetchingNextPage}
+			{isLoading ? (
+				<div className={GRID_CLASS}>
+					{Array.from({ length: 10 }, (_, i) => `sk-${i}`).map((key) => (
+						<Skeleton key={key} className="h-56 rounded-md" />
+					))}
+				</div>
+			) : !emojis?.length ? (
+				<div className="rounded-md bg-brand px-6 py-12 text-brand-foreground sm:px-10">
+					<p className="text-xl font-bold">まだ絵文字がありません</p>
+					<p className="mt-2 leading-relaxed">
+						作った絵文字を「マイ絵文字に保存」すると、ここに並びます。
+					</p>
+					<Button
+						asChild
+						size="lg"
+						className="mt-6 bg-brand-foreground text-white hover:bg-brand-foreground/85"
+					>
+						<Link href="/editor">最初の絵文字を作る</Link>
+					</Button>
+				</div>
+			) : (
+				<ul className={GRID_CLASS}>
+					{emojis.map((emoji) => {
+						const isGif = emoji.imageMimeType === "image/gif";
+						const imageUrl = `/api/images/${emoji.id}`;
+						return (
+							<li
+								key={emoji.id}
+								className="flex min-w-0 flex-col overflow-hidden rounded-md border"
 							>
-								{isFetchingNextPage ? "読み込み中..." : "もっと見る"}
-							</Button>
-						</div>
-					)}
-				</CardContent>
-			</Card>
+								<div className="flex justify-center border-b bg-white py-5">
+									<img
+										src={imageUrl}
+										alt={emoji.name}
+										loading="lazy"
+										className="h-20 w-20 object-contain"
+									/>
+								</div>
+								<div className="flex flex-1 flex-col gap-3 p-3">
+									<div className="min-w-0">
+										<p className="truncate font-bold" title={emoji.name}>
+											{emoji.name}
+										</p>
+										<p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+											{emoji.isPublic ? (
+												<>
+													<Globe className="h-3.5 w-3.5" />
+													トップで公開中
+												</>
+											) : (
+												"自分だけ"
+											)}
+										</p>
+									</div>
+									<div className="mt-auto flex gap-1.5">
+										<Button
+											asChild
+											size="sm"
+											variant="outline"
+											className="h-10 min-w-0 flex-1 px-2"
+										>
+											<a
+												href={imageUrl}
+												download={`${emoji.name}.${isGif ? "gif" : "png"}`}
+												aria-label={`「${emoji.name}」をダウンロード`}
+											>
+												<Download />
+												<span className="hidden sm:inline">ダウンロード</span>
+											</a>
+										</Button>
+										<Button
+											asChild
+											variant="ghost"
+											size="sm"
+											className="h-10 w-10 p-0"
+										>
+											<Link
+												href={`/editor?edit=${emoji.id}`}
+												title="これをもとに作る"
+												aria-label={`「${emoji.name}」をもとに作る`}
+											>
+												<Pencil />
+											</Link>
+										</Button>
+										<Button
+											variant="ghost"
+											size="sm"
+											className="h-10 w-10 p-0 hover:text-destructive"
+											title="削除"
+											aria-label={`「${emoji.name}」を削除`}
+											onClick={() =>
+												setDeleteTarget({ id: emoji.id, name: emoji.name })
+											}
+											disabled={deletingId === emoji.id}
+										>
+											{deletingId === emoji.id ? (
+												<Loader2 className="animate-spin" />
+											) : (
+												<Trash2 />
+											)}
+										</Button>
+									</div>
+								</div>
+							</li>
+						);
+					})}
+				</ul>
+			)}
+			{hasNextPage && (
+				<div className="mt-6 flex justify-center">
+					<Button
+						variant="outline"
+						onClick={() => fetchNextPage()}
+						disabled={isFetchingNextPage}
+					>
+						{isFetchingNextPage ? "読み込み中..." : "もっと見る"}
+					</Button>
+				</div>
+			)}
 
 			<DeleteAccount />
+
+			<Dialog open={stepsOpen} onOpenChange={setStepsOpen}>
+				<DialogContent className="sm:max-w-md">
+					<DialogHeader className="text-left">
+						<DialogTitle>Slack に追加する手順</DialogTitle>
+					</DialogHeader>
+					<SlackSteps />
+				</DialogContent>
+			</Dialog>
 
 			<AlertDialog
 				open={!!deleteTarget}
@@ -241,7 +291,7 @@ export default function MyEmojisPage() {
 						<AlertDialogCancel>キャンセル</AlertDialogCancel>
 						<AlertDialogAction
 							onClick={handleDeleteConfirmed}
-							className="bg-red-600 hover:bg-red-700 text-white"
+							className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
 						>
 							削除する
 						</AlertDialogAction>

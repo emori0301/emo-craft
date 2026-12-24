@@ -19,7 +19,7 @@ export type ShortcutItem = {
 
 function Kbd({ children }: { children: React.ReactNode }) {
 	return (
-		<kbd className="inline-flex min-w-[1.6rem] items-center justify-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground shadow-[inset_0_-1px_0_hsl(var(--border))]">
+		<kbd className="inline-flex min-w-[1.6rem] items-center justify-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs">
 			{children}
 		</kbd>
 	);
@@ -91,9 +91,7 @@ export function ShortcutHelp({
 									{item.keys.map((key, i) => (
 										<span key={key} className="flex items-center gap-1">
 											{i > 0 && (
-												<span className="text-[10px] text-muted-foreground">
-													+
-												</span>
+												<span className="text-xs text-muted-foreground">+</span>
 											)}
 											<Kbd>{key}</Kbd>
 										</span>

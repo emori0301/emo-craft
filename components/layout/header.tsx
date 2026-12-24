@@ -4,6 +4,7 @@ import { Menu, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { LogoMark } from "@/components/layout/logo-mark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,7 +12,7 @@ import { authClient } from "@/lib/auth/client";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
-	{ href: "/editor", label: "エディター" },
+	{ href: "/editor", label: "絵文字を作る" },
 	{ href: "/my-emojis", label: "マイ絵文字" },
 ];
 
@@ -56,28 +57,14 @@ export function Header() {
 	);
 
 	return (
-		<header className="sticky top-0 z-50 w-full border-b bg-card/95 pt-[env(safe-area-inset-top)] shadow-sm backdrop-blur supports-[backdrop-filter]:bg-card/80">
+		<header className="sticky top-0 z-50 w-full border-b bg-background pt-[env(safe-area-inset-top)]">
 			<div className="container flex h-16 items-center justify-between gap-2 px-4">
 				<Link
 					href="/"
-					className="flex items-center gap-2.5 transition-opacity hover:opacity-80"
+					className="flex items-center gap-2.5 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
 				>
-					{/* ピクセル調のロゴマーク */}
-					<span
-						aria-hidden="true"
-						className="grid h-7 w-7 rotate-3 grid-cols-2 overflow-hidden rounded-lg shadow-sm"
-					>
-						<span className="bg-violet-500" />
-						<span className="bg-pink-400" />
-						<span className="bg-amber-400" />
-						<span className="bg-emerald-400" />
-					</span>
-					<span
-						className="text-xl font-bold text-foreground"
-						style={{ fontFamily: "'M PLUS Rounded 1c', sans-serif" }}
-					>
-						emoCraft
-					</span>
+					<LogoMark className="h-7 w-7" />
+					<span className="text-xl font-bold tracking-tight">emoCraft</span>
 				</Link>
 				<nav
 					className="flex items-center gap-1 sm:gap-2"
@@ -91,7 +78,8 @@ export function Header() {
 							size="sm"
 							className={cn(
 								"hidden sm:inline-flex",
-								isActive(href) && "bg-accent text-foreground",
+								isActive(href) &&
+									"font-bold underline decoration-brand decoration-4 underline-offset-8",
 							)}
 						>
 							<Link
@@ -126,7 +114,7 @@ export function Header() {
 			{menuOpen && (
 				<nav
 					id="mobile-menu"
-					className="flex flex-col border-t bg-card px-4 py-2 sm:hidden"
+					className="flex flex-col border-t bg-background px-4 py-2 sm:hidden"
 					aria-label="モバイルナビゲーション"
 				>
 					{NAV_ITEMS.map(({ href, label }) => (
@@ -136,8 +124,8 @@ export function Header() {
 							onClick={() => setMenuOpen(false)}
 							aria-current={isActive(href) ? "page" : undefined}
 							className={cn(
-								"rounded-md px-2 py-3 text-base font-medium transition-colors hover:bg-accent",
-								isActive(href) && "text-primary",
+								"rounded-md px-2 py-3 text-base hover:bg-accent",
+								isActive(href) && "font-bold",
 							)}
 						>
 							{label}

@@ -1,11 +1,16 @@
 "use client";
 
-import { Grid3X3, Type } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { PixelEditor } from "@/components/editor/pixel-editor";
-import { TextEditor } from "@/components/editor/text-editor";
+import {
+	type SettingsSection,
+	TextEditor,
+} from "@/components/editor/text-editor";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { loadDraft } from "@/lib/editor/draft";
+import { autoLineBreak } from "@/lib/editor/text-config";
+import { parseTypedTextHash } from "@/lib/editor/typed-text";
 import { parsePixelData } from "@/lib/pixel/pixel-data";
 import { findTemplate } from "@/lib/templates";
 import { api } from "@/lib/trpc/react";
@@ -19,7 +24,24 @@ function EditorContent() {
 	const { data: editEmoji, isLoading: isEditLoading } =
 		api.emoji.getById.useQuery({ id: editId ?? "" }, { enabled: !!editId });
 
-	const [activeTab, setActiveTab] = useState<"text" | "pixel">("text");
+	const mode = searchParams.get("mode");
+	const resume = searchParams.has("resume");
+	/** トップで打った言葉（URL の # 以降は、画面を移り終えるまで読めない） */
+	const [typedText, setTypedText] = useState<string | null>(null);
+	useLayoutEffect(
+		() => setTypedText(parseTypedTextHash(window.location.hash)),
+		[],
+	);
+
+	const [activeTab, setActiveTab] = useState<"text" | "pixel">(
+		mode === "pixel" ? "pixel" : "text",
+	);
+
+	// ドット絵を描いている途中でログインした人を、ドット絵の画面に戻す
+	// （エディター側が下書きを開いて消すより先に調べる）
+	useLayoutEffect(() => {
+		if (!editId && loadDraft()?.type === "PIXEL") setActiveTab("pixel");
+	}, [editId]);
 
 	useEffect(() => {
 		if (editEmoji?.editorType === "PIXEL") setActiveTab("pixel");
@@ -39,7 +61,7 @@ function EditorContent() {
 				}
 			: preset
 				? {
-						text: preset.text,
+						text: typedText ? autoLineBreak(typedText) : preset.text,
 						fontFamily: preset.fontFamily,
 						fontWeight: preset.fontWeight,
 						textColor: preset.textColor,
@@ -64,70 +86,69 @@ function EditorContent() {
 				}
 			: undefined;
 
-	return (
-		<div className="min-h-[calc(100dvh-64px)] px-4 pt-4 sm:pt-8">
-			<div className="container mx-auto max-w-7xl">
-				<h1 className="sr-only">{editId ? "絵文字を編集" : "エディター"}</h1>
+	const initialSection: SettingsSection =
+		mode === "image" || mode === "anim" ? mode : "text";
 
-				{editId && isEditLoading ? (
-					// 編集対象の読み込み中はデフォルト値のエディターを一瞬見せない
-					<div className="space-y-6" aria-busy="true">
-						<div className="h-10 w-full max-w-sm rounded-md bg-muted animate-pulse" />
-						<div className="grid gap-6 lg:grid-cols-3">
-							<div className="h-96 rounded-xl bg-muted animate-pulse" />
-							<div className="h-96 rounded-xl bg-muted animate-pulse lg:col-span-2" />
-						</div>
+	return (
+		<div className="container flex min-h-[calc(100dvh-4rem)] flex-col px-4 pt-3 sm:pt-6">
+			<h1 className="sr-only">{editId ? "絵文字を編集" : "絵文字を作る"}</h1>
+
+			{editId && isEditLoading ? (
+				// 編集対象の読み込み中はデフォルト値のエディターを一瞬見せない
+				<div className="space-y-6" aria-busy="true">
+					<div className="h-10 w-full max-w-sm animate-pulse rounded-md bg-muted" />
+					<div className="grid gap-6 lg:grid-cols-3">
+						<div className="h-96 animate-pulse rounded-md bg-muted" />
+						<div className="h-96 animate-pulse rounded-md bg-muted lg:col-span-2" />
 					</div>
-				) : (
-					<Tabs
-						value={activeTab}
-						onValueChange={(v) => setActiveTab(v as "text" | "pixel")}
-						className="w-full"
+				</div>
+			) : (
+				<Tabs
+					value={activeTab}
+					onValueChange={(v) => setActiveTab(v as "text" | "pixel")}
+					className="flex flex-1 flex-col"
+				>
+					<TabsList className="mb-3 self-start sm:mb-6">
+						<TabsTrigger value="text">文字・写真で作る</TabsTrigger>
+						<TabsTrigger value="pixel">ドット絵を描く</TabsTrigger>
+					</TabsList>
+					{editEmoji && (
+						<p className="mb-4 rounded-md bg-muted px-4 py-3 text-sm leading-relaxed">
+							「{editEmoji.name}
+							」をもとに作っています。保存すると、元の絵文字は残したまま、新しい絵文字として追加されます。
+							{editEmoji.editorType === "TEXT" &&
+								"重ねた画像、動き、位置の調整は引き継がれません。"}
+						</p>
+					)}
+					{/* forceMount + hidden で両エディタをマウントしたままにし、
+					    タブを行き来しても編集中の内容が消えないようにする */}
+					<TabsContent
+						value="text"
+						forceMount
+						className="mt-0 flex flex-1 flex-col data-[state=inactive]:hidden"
 					>
-						<div className="mb-3 flex flex-wrap items-center justify-between gap-2 sm:mb-6">
-							<TabsList className="grid w-full max-w-sm grid-cols-2">
-								<TabsTrigger value="text" className="gap-1.5">
-									<Type className="h-4 w-4" />
-									テキスト・画像
-								</TabsTrigger>
-								<TabsTrigger value="pixel" className="gap-1.5">
-									<Grid3X3 className="h-4 w-4" />
-									ドット絵
-								</TabsTrigger>
-							</TabsList>
-							{editId && (
-								<p className="text-sm text-muted-foreground">
-									保存済みの絵文字を編集中（文字の設定のみ復元されます。保存すると新しい絵文字として追加されます）
-								</p>
-							)}
-						</div>
-						{/* forceMount + hidden で両エディタをマウントしたままにし、
-						    タブを行き来しても編集中の内容が消えないようにする */}
-						<TabsContent
-							value="text"
-							forceMount
-							className="data-[state=inactive]:hidden"
-						>
-							<TextEditor
-								key={editId ?? presetId ?? "new"}
-								initialValues={textInitial}
-								active={activeTab === "text"}
-							/>
-						</TabsContent>
-						<TabsContent
-							value="pixel"
-							forceMount
-							className="data-[state=inactive]:hidden"
-						>
-							<PixelEditor
-								key={editId ?? "new"}
-								initialValues={pixelInitial}
-								active={activeTab === "pixel"}
-							/>
-						</TabsContent>
-					</Tabs>
-				)}
-			</div>
+						<TextEditor
+							key={`${editId ?? presetId ?? "new"}:${typedText ?? ""}`}
+							initialValues={textInitial}
+							active={activeTab === "text"}
+							initialSection={initialSection}
+							resume={resume}
+						/>
+					</TabsContent>
+					<TabsContent
+						value="pixel"
+						forceMount
+						className="mt-0 flex flex-1 flex-col data-[state=inactive]:hidden"
+					>
+						<PixelEditor
+							key={editId ?? "new"}
+							initialValues={pixelInitial}
+							active={activeTab === "pixel"}
+							resume={resume}
+						/>
+					</TabsContent>
+				</Tabs>
+			)}
 		</div>
 	);
 }

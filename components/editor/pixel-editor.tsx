@@ -3,7 +3,6 @@
 import {
 	Circle,
 	Eraser,
-	Grid3X3,
 	ImagePlus,
 	Loader2,
 	Minus,
@@ -23,17 +22,22 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { DownloadedDialog } from "@/components/editor/downloaded-dialog";
 import {
+	ChatPreview,
 	CHECKER_SMALL_STYLE,
-	CHECKER_STYLE,
 	COLOR_PRESETS,
+	checkerStyle,
+	colorName,
 	DraftBanner,
+	drawChatPreview,
 	EditorActionBar,
 	isTypingTarget,
 	reportSlackSize,
 	SaveDialogs,
 	SectionLabel,
 	SegmentedControl,
+	swatchClass,
 } from "@/components/editor/editor-ui";
 import { PixelImportDialog } from "@/components/editor/pixel-import-dialog";
 import {
@@ -49,21 +53,13 @@ import {
 	AlertDialogFooter,
 	AlertDialogHeader,
 	AlertDialogTitle,
-	AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { useDownloadEmoji } from "@/hooks/use-download-emoji";
 import { useSaveEmoji } from "@/hooks/use-save-emoji";
 import { EXPORT_SIZE, SLACK_EMOJI_MAX_BYTES } from "@/lib/editor/constants";
-import { downloadDataUrl } from "@/lib/editor/download";
 import {
 	clearDraft,
 	loadDraft,
@@ -137,7 +133,7 @@ const TOOL_DEFS: {
 	},
 	{
 		tool: "bucket",
-		label: "塗りつぶし",
+		label: "塗る",
 		shortcut: "F",
 		icon: <PaintBucket className="h-4 w-4" />,
 	},
@@ -155,7 +151,7 @@ const TOOL_DEFS: {
 	},
 	{
 		tool: "rect",
-		label: "四角形",
+		label: "四角",
 		shortcut: "R",
 		icon: <Square className="h-4 w-4" />,
 	},
@@ -167,7 +163,7 @@ const TOOL_DEFS: {
 	},
 	{
 		tool: "triangle",
-		label: "三角形",
+		label: "三角",
 		shortcut: "T",
 		icon: <Triangle className="h-4 w-4" />,
 	},
@@ -190,9 +186,9 @@ const PIXEL_SHORTCUTS: ShortcutItem[] = [
 	{ keys: ["⌘/Ctrl", "Z"], description: "元に戻す" },
 	{ keys: ["⌘/Ctrl", "Shift", "Z"], description: "やり直す" },
 	{ keys: ["Esc"], description: "図形の描画をキャンセル" },
-	{ keys: ["1", "〜", "8"], description: "フレームを選択" },
-	{ keys: ["Space"], description: "再生 / 停止（フレームが2つ以上のとき）" },
-	{ keys: ["⌘/Ctrl", "S"], description: "保存ダイアログを開く" },
+	{ keys: ["1", "〜", "8"], description: "コマを選ぶ" },
+	{ keys: ["Space"], description: "再生 / 停止（コマが2つ以上のとき）" },
+	{ keys: ["⌘/Ctrl", "S"], description: "マイ絵文字に保存" },
 	{ keys: ["⌘/Ctrl", "Enter"], description: "ダウンロード" },
 	{ keys: ["?"], description: "ショートカット一覧を表示" },
 ];
@@ -218,7 +214,7 @@ function PixelPalette({
 		<div className={cn(compact ? "flex items-center gap-1.5" : "space-y-2.5")}>
 			<div
 				className={cn(
-					"flex gap-1.5",
+					"flex gap-2",
 					compact
 						? "min-w-0 flex-1 overflow-x-auto p-1 [scrollbar-width:none]"
 						: "flex-wrap",
@@ -231,14 +227,10 @@ function PixelPalette({
 							key={color}
 							type="button"
 							onClick={() => onPick(color)}
-							aria-label={`色 ${color} を選択`}
+							aria-label={`${colorName(color)}で描く`}
 							aria-pressed={selected}
-							className={cn(
-								"h-9 w-9 shrink-0 rounded-md border-2 transition",
-								selected
-									? "border-primary ring-2 ring-primary/30 scale-110"
-									: "border-border hover:border-muted-foreground/60",
-							)}
+							title={colorName(color)}
+							className={swatchClass(selected)}
 							style={{ backgroundColor: color }}
 						/>
 					);
@@ -249,8 +241,9 @@ function PixelPalette({
 					type="color"
 					value={customColor}
 					onChange={(e) => onPick(e.target.value)}
-					aria-label="カスタムカラーを選択"
-					className="h-9 w-10 flex-shrink-0 cursor-pointer rounded border"
+					aria-label="ほかの色で描く"
+					title="ほかの色"
+					className="h-10 w-11 flex-shrink-0 cursor-pointer rounded-md border border-input bg-background p-1 sm:h-9"
 				/>
 				{!compact && (
 					<input
@@ -258,7 +251,7 @@ function PixelPalette({
 						value={customColor}
 						onChange={(e) => onCustomText(e.target.value)}
 						aria-label="カラーコード"
-						className="flex-1 rounded-md border bg-background px-3 py-2 text-sm"
+						className="h-9 w-28 rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						placeholder="#000000"
 					/>
 				)}
@@ -303,13 +296,13 @@ function FrameThumb({
 		<button
 			type="button"
 			onClick={onClick}
-			aria-label={`フレーム ${index + 1} を選択`}
+			aria-label={`${index + 1} コマ目を選ぶ`}
 			aria-pressed={selected}
 			className={cn(
-				"relative shrink-0 rounded-lg border-2 overflow-hidden transition",
+				"relative shrink-0 overflow-hidden rounded-md border",
 				selected
-					? "border-primary ring-2 ring-primary/30"
-					: "border-border hover:border-muted-foreground/60",
+					? "border-foreground outline outline-2 outline-foreground"
+					: "hover:border-foreground",
 			)}
 		>
 			<canvas
@@ -317,7 +310,7 @@ function FrameThumb({
 				className="block h-14 w-14"
 				style={{ ...CHECKER_SMALL_STYLE, imageRendering: "pixelated" }}
 			/>
-			<span className="absolute bottom-0 right-0 rounded-tl bg-background/80 px-1 text-[10px] font-medium tabular-nums">
+			<span className="absolute bottom-0 right-0 rounded-tl bg-background px-1 text-xs tabular-nums">
 				{index + 1}
 			</span>
 		</button>
@@ -336,10 +329,13 @@ interface PixelEditorInitialValues {
 export function PixelEditor({
 	initialValues,
 	active = true,
+	resume = false,
 }: {
 	initialValues?: PixelEditorInitialValues;
 	/** タブが表示中かどうか（非表示中はショートカットを無効化） */
 	active?: boolean;
+	/** ログインから戻ってきたので、下書きを開いて保存の続きへ進む */
+	resume?: boolean;
 } = {}) {
 	const initFrames = initialValues?.frames?.length
 		? initialValues.frames
@@ -383,7 +379,7 @@ export function PixelEditor({
 	const [hoverCell, setHoverCell] = useState<Cell | null>(null);
 
 	const canvasRef = useRef<HTMLCanvasElement>(null);
-	const miniCanvasRef = useRef<HTMLCanvasElement>(null);
+	const chatPreviewRef = useRef<HTMLDivElement>(null);
 
 	const size = Number.parseInt(canvasSize, 10);
 	const cellSize = FIXED_DISPLAY_SIZE / size;
@@ -416,7 +412,18 @@ export function PixelEditor({
 
 	// ---- Canvas size ----
 
-	const handleCanvasSizeChange = (newSize: string) => {
+	/** 描いたものが消えるため、確認を待っている変更先のサイズ */
+	const [pendingSize, setPendingSize] = useState<string | null>(null);
+	const isBlank = frames.every((f) =>
+		f.every((row) => row.every(isTransparent)),
+	);
+
+	const requestCanvasSize = (newSize: string) => {
+		if (isBlank) changeCanvasSize(newSize);
+		else setPendingSize(newSize);
+	};
+
+	const changeCanvasSize = (newSize: string) => {
 		const n = Number.parseInt(newSize, 10);
 		const newFrames = [createEmptyGrid(n)];
 		setCanvasSize(newSize);
@@ -443,6 +450,8 @@ export function PixelEditor({
 
 	// ストロークで実際にセルが変化したかどうか（no-op を履歴に積まないため）
 	const strokeDirtyRef = useRef(false);
+	/** 直前に塗ったマス。速く動かしても線が途切れないよう、ここから結ぶ */
+	const lastCellRef = useRef<Cell | null>(null);
 
 	const drawCell = useCallback(
 		(row: number, col: number) => {
@@ -557,6 +566,7 @@ export function PixelEditor({
 			}
 			strokeDirtyRef.current = false;
 			setIsDrawing(true);
+			lastCellRef.current = [row, col];
 			drawCell(row, col);
 		},
 		[
@@ -588,7 +598,11 @@ export function PixelEditor({
 				return;
 			}
 			if (isDrawing && row >= 0 && row < size && col >= 0 && col < size) {
-				drawCell(row, col);
+				const [lastRow, lastCol] = lastCellRef.current ?? [row, col];
+				for (const [r, c] of plotLine(lastRow, lastCol, row, col)) {
+					drawCell(r, c);
+				}
+				lastCellRef.current = [row, col];
 			}
 		},
 		[shapeAnchor, computeShapeCells, size, isDrawing, drawCell, getGridPos],
@@ -772,6 +786,8 @@ export function PixelEditor({
 		setFrameIds(newIds);
 		setCurrentFrame(currentFrame + 1);
 		saveToHistory(newFrames);
+		// コマを足した人は動かしたいので、書き出しも GIF にする
+		if (frames.length === 1) setOutputFormat("gif");
 	}, [frames, frameIds, currentFrame, saveToHistory]);
 
 	const deleteFrame = useCallback(() => {
@@ -845,7 +861,7 @@ export function PixelEditor({
 			grid.width = grid.height = FIXED_DISPLAY_SIZE;
 			const gridCtx = grid.getContext("2d");
 			if (!gridCtx) return;
-			gridCtx.strokeStyle = "#e5e7eb";
+			gridCtx.strokeStyle = "#cfcfcf";
 			gridCtx.lineWidth = 0.5;
 			gridCtx.beginPath();
 			for (let i = 0; i <= size; i++) {
@@ -889,14 +905,20 @@ export function PixelEditor({
 		// ホバー中のセルを枠でハイライト
 		if (hoverCell && !isPlaying) {
 			const [hr, hc] = hoverCell;
-			ctx.strokeStyle = "rgba(139, 92, 246, 0.9)";
-			ctx.lineWidth = 2;
-			ctx.strokeRect(
-				hc * cellSize + 1,
-				hr * cellSize + 1,
-				cellSize - 2,
-				cellSize - 2,
-			);
+			// 白と黒の線を重ね、どの色のマスの上でも見えるようにする
+			for (const [color, inset] of [
+				["#ffffff", 3],
+				["#161616", 1],
+			] as const) {
+				ctx.strokeStyle = color;
+				ctx.lineWidth = 2;
+				ctx.strokeRect(
+					hc * cellSize + inset,
+					hr * cellSize + inset,
+					cellSize - inset * 2,
+					cellSize - inset * 2,
+				);
+			}
 		}
 	}, [
 		frames,
@@ -914,24 +936,6 @@ export function PixelEditor({
 	useEffect(() => {
 		renderCanvas();
 	}, [renderCanvas]);
-
-	// 実寸プレビュー（グリッド線なし・128px）
-	useEffect(() => {
-		const canvas = miniCanvasRef.current;
-		if (!canvas) return;
-		const ctx = canvas.getContext("2d");
-		if (!ctx) return;
-		canvas.width = canvas.height = EXPORT_SIZE;
-		const frame = frames[currentFrame];
-		if (!frame) return;
-		const cs = EXPORT_SIZE / size;
-		for (let row = 0; row < size; row++) {
-			for (let col = 0; col < size; col++) {
-				ctx.fillStyle = frame[row][col];
-				ctx.fillRect(col * cs, row * cs, cs, cs);
-			}
-		}
-	}, [frames, currentFrame, size]);
 
 	// ---- Export ----
 
@@ -955,16 +959,17 @@ export function PixelEditor({
 		[size],
 	);
 
+	// チャットでの見え方（グリッド線なし）
+	useEffect(() => {
+		const frame = frames[currentFrame];
+		if (!frame) return;
+		drawChatPreview(chatPreviewRef.current, renderFrameToCanvas(frame));
+	}, [frames, currentFrame, renderFrameToCanvas]);
+
 	const getImageData = useCallback(
 		() => renderFrameToCanvas(frames[currentFrame]).toDataURL("image/png"),
 		[frames, currentFrame, renderFrameToCanvas],
 	);
-
-	const downloadPng = useCallback(() => {
-		const png = getImageData();
-		reportSlackSize(png);
-		downloadDataUrl(png, `emoji_pixel_${Date.now()}.png`);
-	}, [getImageData]);
 
 	const buildGifDataUrl = useCallback(async (): Promise<string> => {
 		const gifFrames: GifFrame[] = [];
@@ -989,22 +994,32 @@ export function PixelEditor({
 	}, [frames, renderFrameToCanvas, frameDelay]);
 
 	const [isDownloading, setIsDownloading] = useState(false);
+	const downloads = useDownloadEmoji();
 
-	const downloadGif = useCallback(async () => {
-		setIsDownloading(true);
-		try {
-			const dataUrl = await buildGifDataUrl();
-			downloadDataUrl(dataUrl, `emoji_pixel_${Date.now()}.gif`);
-		} finally {
-			setIsDownloading(false);
+	/** 何も描かずに書き出そうとしていたら知らせる */
+	const rejectIfBlank = () => {
+		if (!isBlank) return false;
+		toast.error("まだ何も描かれていません");
+		return true;
+	};
+
+	const handleDownload = async () => {
+		if (isDownloading || rejectIfBlank()) return;
+		if (outputFormat === "gif" && frames.length > 1) {
+			setIsDownloading(true);
+			try {
+				downloads.download(await buildGifDataUrl(), `dot_${Date.now()}.gif`);
+			} catch {
+				toast.error("GIF を作れませんでした");
+			} finally {
+				setIsDownloading(false);
+			}
+			return;
 		}
-	}, [buildGifDataUrl]);
-
-	const handleDownload = useCallback(() => {
-		if (isDownloading) return;
-		if (outputFormat === "gif" && frames.length > 1) downloadGif();
-		else downloadPng();
-	}, [isDownloading, outputFormat, frames.length, downloadGif, downloadPng]);
+		const png = getImageData();
+		reportSlackSize(png);
+		downloads.download(png, `dot_${Date.now()}.png`);
+	};
 
 	// ---- Save ----
 
@@ -1023,29 +1038,47 @@ export function PixelEditor({
 	const [availableDraft, setAvailableDraft] = useState<PixelEditorDraft | null>(
 		null,
 	);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 最初に開いたときだけ調べる
 	useEffect(() => {
 		if (initialValues) return;
 		const draft = loadDraft();
-		if (draft?.type === "PIXEL") setAvailableDraft(draft);
-	}, [initialValues]);
+		if (draft?.type !== "PIXEL") return;
+		if (resume) {
+			restoreDraft(draft);
+			setShouldOpenSave(true);
+		} else {
+			setAvailableDraft(draft);
+		}
+	}, []);
 
-	const restoreDraft = () => {
-		if (!availableDraft) return;
-		const restored = availableDraft.frames.map((f) => f.map((row) => [...row]));
-		setCanvasSize(String(availableDraft.canvasSize));
+	// ログインの続きでは、ログイン状態が読めしだい保存フォームを開く
+	const [shouldOpenSave, setShouldOpenSave] = useState(false);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ログイン状態の変化だけを待つ
+	useEffect(() => {
+		if (!shouldOpenSave || !save.isLoggedIn) return;
+		setShouldOpenSave(false);
+		save.openSaveForm();
+	}, [shouldOpenSave, save.isLoggedIn]);
+
+	const handleOpenSave = () => {
+		if (!rejectIfBlank()) save.openSaveForm();
+	};
+
+	const restoreDraft = (draft: PixelEditorDraft) => {
+		const restored = draft.frames.map((f) => f.map((row) => [...row]));
+		setCanvasSize(String(draft.canvasSize));
 		setFrames(restored);
 		setFrameIds(restored.map(() => createId()));
 		setCurrentFrame(0);
-		setFrameDelay(availableDraft.frameDelay);
-		if (availableDraft.outputFormat)
-			setOutputFormat(availableDraft.outputFormat);
+		setFrameDelay(draft.frameDelay);
+		if (draft.outputFormat) setOutputFormat(draft.outputFormat);
 		setHistory({
 			stack: [restored.map((f) => f.map((row) => [...row]))],
 			index: 0,
 		});
 		clearDraft();
 		setAvailableDraft(null);
-		toast.success("編集内容を復元しました");
+		toast.success("続きを開きました");
 	};
 
 	const discardDraft = () => {
@@ -1118,7 +1151,7 @@ export function PixelEditor({
 		);
 		setFrames(newFrames);
 		saveToHistory(newFrames);
-		toast.success("画像をドット絵に変換しました（元に戻すで取り消せます）");
+		toast.success("写真をドット絵にしました");
 	};
 
 	const pickColor = (color: string) => {
@@ -1142,7 +1175,7 @@ export function PixelEditor({
 	shortcutRef.current = {
 		undo,
 		redo,
-		save: save.openSaveForm,
+		save: handleOpenSave,
 		download: handleDownload,
 		togglePlay: () => setIsPlaying((p) => !p),
 		selectFrame: (i: number) => setCurrentFrame(i),
@@ -1151,50 +1184,45 @@ export function PixelEditor({
 	};
 
 	return (
-		<div>
+		<div className="flex flex-1 flex-col">
 			{availableDraft && (
-				<DraftBanner onRestore={restoreDraft} onDiscard={discardDraft} />
+				<DraftBanner
+					onRestore={() => restoreDraft(availableDraft)}
+					onDiscard={discardDraft}
+				/>
 			)}
 
-			<div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:gap-6">
+			<div className="grid grid-cols-[minmax(0,1fr)] gap-6 pb-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,4fr)] lg:gap-12">
 				{/* ==== ワークスペース（左） ==== */}
 				<div className="space-y-3">
-					{/* ツールバー */}
-					<div className="flex flex-wrap items-center gap-1 rounded-xl border bg-card p-1.5 sm:gap-1.5 sm:p-2">
-						<div className="flex flex-wrap gap-1">
-							{TOOL_DEFS.map(({ tool, label, shortcut, icon }) => (
-								<Button
-									key={tool}
-									variant={activeTool === tool ? "default" : "ghost"}
-									size="sm"
-									onClick={() => setActiveTool(tool)}
-									title={`${label} (${shortcut})`}
-									aria-label={label}
-									aria-pressed={activeTool === tool}
-									className="px-2.5"
-								>
-									{icon}
-								</Button>
-							))}
-						</div>
-						{isShapeTool && (
-							<div className="flex items-center gap-1.5 pl-1">
-								<Switch
-									checked={isFilled}
-									onCheckedChange={setIsFilled}
-									id="fill-toggle"
-								/>
-								<Label
-									htmlFor="fill-toggle"
-									className="text-xs cursor-pointer whitespace-nowrap"
-								>
-									塗り
-								</Label>
-							</div>
-						)}
-						<div className="mx-1 h-6 w-px bg-border" />
+					{/* 道具 */}
+					<div className="grid grid-cols-8 overflow-hidden rounded-md border border-input">
+						{TOOL_DEFS.map(({ tool, label, shortcut, icon }) => (
+							<button
+								key={tool}
+								type="button"
+								onClick={() => setActiveTool(tool)}
+								title={`${label} (${shortcut})`}
+								aria-pressed={activeTool === tool}
+								className={cn(
+									"flex h-14 min-w-0 flex-col items-center justify-center gap-1 border-l border-input text-[11px] leading-none first:border-l-0 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:text-xs",
+									activeTool === tool
+										? "bg-brand font-bold text-brand-foreground"
+										: "bg-card hover:bg-accent",
+								)}
+							>
+								{icon}
+								<span className="whitespace-nowrap tracking-tighter">
+									{label}
+								</span>
+							</button>
+						))}
+					</div>
+
+					{/* 操作 */}
+					<div className="flex flex-wrap items-center gap-1">
 						<Button
-							variant="ghost"
+							variant="outline"
 							size="sm"
 							onClick={undo}
 							disabled={history.index <= 0}
@@ -1202,10 +1230,10 @@ export function PixelEditor({
 							aria-label="元に戻す"
 							className="px-2.5"
 						>
-							<Undo2 className="h-4 w-4" />
+							<Undo2 />
 						</Button>
 						<Button
-							variant="ghost"
+							variant="outline"
 							size="sm"
 							onClick={redo}
 							disabled={history.index >= history.stack.length - 1}
@@ -1213,101 +1241,48 @@ export function PixelEditor({
 							aria-label="やり直す"
 							className="px-2.5"
 						>
-							<Redo2 className="h-4 w-4" />
+							<Redo2 />
 						</Button>
-						<AlertDialog>
-							<AlertDialogTrigger asChild>
-								<Button
-									variant="ghost"
-									size="sm"
-									title="クリア"
-									aria-label="キャンバスをクリア"
-									className="px-2.5 text-red-500 hover:text-red-600"
-								>
-									<Trash2 className="h-4 w-4" />
-								</Button>
-							</AlertDialogTrigger>
-							<AlertDialogContent>
-								<AlertDialogHeader>
-									<AlertDialogTitle>
-										キャンバスをクリアしますか？
-									</AlertDialogTitle>
-									<AlertDialogDescription>
-										現在のフレームの内容がすべて消去されます（元に戻すで復元できます）。
-									</AlertDialogDescription>
-								</AlertDialogHeader>
-								<AlertDialogFooter>
-									<AlertDialogCancel>キャンセル</AlertDialogCancel>
-									<AlertDialogAction onClick={clearCanvas}>
-										クリアする
-									</AlertDialogAction>
-								</AlertDialogFooter>
-							</AlertDialogContent>
-						</AlertDialog>
-						<div className="mx-1 h-6 w-px bg-border" />
+						{/* 元に戻せるので、確認は挟まない */}
 						<Button
 							variant="ghost"
 							size="sm"
-							onClick={() => setShowGrid((v) => !v)}
-							title={`グリッド線 ${showGrid ? "非表示" : "表示"} (G)`}
-							aria-label="グリッド線の表示切替"
-							aria-pressed={showGrid}
-							className={cn("px-2.5", !showGrid && "text-muted-foreground/50")}
+							onClick={clearCanvas}
+							disabled={frames[currentFrame]?.every((row) =>
+								row.every(isTransparent),
+							)}
+							className="px-2.5"
 						>
-							<Grid3X3 className="h-4 w-4" />
+							<Trash2 />
+							全部消す
 						</Button>
-						<div className="flex items-center gap-0.5">
-							<Button
-								variant="ghost"
-								size="sm"
-								onClick={() =>
-									setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP))
-								}
-								disabled={zoom <= ZOOM_MIN}
-								title="ズームアウト (−)"
-								aria-label="ズームアウト"
-								className="px-2"
+						{isShapeTool && (
+							<Label
+								htmlFor="fill-toggle"
+								className="flex cursor-pointer items-center gap-2 whitespace-nowrap px-1"
 							>
-								<ZoomOut className="h-4 w-4" />
-							</Button>
-							<button
-								type="button"
-								onClick={() => setZoom(1)}
-								title="クリックで 100% に戻す"
-								className="min-w-[3rem] text-center text-xs tabular-nums text-muted-foreground hover:text-foreground transition"
-							>
-								{Math.round(zoom * 100)}%
-							</button>
-							<Button
-								variant="ghost"
-								size="sm"
-								onClick={() =>
-									setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))
-								}
-								disabled={zoom >= ZOOM_MAX}
-								title="ズームイン (+)"
-								aria-label="ズームイン"
-								className="px-2"
-							>
-								<ZoomIn className="h-4 w-4" />
-							</Button>
-						</div>
-						<div className="mx-1 h-6 w-px bg-border" />
+								<Switch
+									checked={isFilled}
+									onCheckedChange={setIsFilled}
+									id="fill-toggle"
+								/>
+								中も塗る
+							</Label>
+						)}
 						<Button
-							variant="ghost"
+							variant="outline"
 							size="sm"
 							onClick={() => importInputRef.current?.click()}
 							disabled={isImporting || isPlaying}
-							title="画像を取り込んでドット絵にする"
-							aria-label="画像を取り込んでドット絵にする"
-							className="px-2.5"
+							className="ml-auto px-2.5"
 						>
 							{isImporting ? (
-								<Loader2 className="h-4 w-4 animate-spin" />
+								<Loader2 className="animate-spin" />
 							) : (
-								<ImagePlus className="h-4 w-4" />
+								<ImagePlus />
 							)}
-							<span className="hidden text-xs xl:inline">画像から作成</span>
+							<span className="sm:hidden">写真から作る</span>
+							<span className="hidden sm:inline">写真をドット絵にする</span>
 						</Button>
 						<input
 							ref={importInputRef}
@@ -1320,13 +1295,10 @@ export function PixelEditor({
 								e.target.value = "";
 							}}
 						/>
-						<div className="ml-auto hidden sm:block">
-							<ShortcutHelp shortcuts={PIXEL_SHORTCUTS} enabled={active} />
-						</div>
 					</div>
 
 					{/* モバイル: 描画色をキャンバスのすぐ上で選べるようにする */}
-					<div className="rounded-xl border bg-card p-1.5 lg:hidden">
+					<div className="lg:hidden">
 						<PixelPalette
 							compact
 							drawColor={drawColor}
@@ -1339,7 +1311,7 @@ export function PixelEditor({
 
 					{/* キャンバス（ズーム時はスクロールでパン） */}
 					<div
-						className="rounded-xl border bg-muted p-2 sm:p-3 w-full overflow-auto"
+						className="w-full overflow-auto rounded-md border bg-muted sm:p-3"
 						style={{ maxHeight: "min(72vh, 640px)" }}
 					>
 						<canvas
@@ -1347,10 +1319,10 @@ export function PixelEditor({
 							aria-label="ピクセル描画キャンバス"
 							width={FIXED_DISPLAY_SIZE}
 							height={FIXED_DISPLAY_SIZE}
-							className={`block touch-none select-none rounded-lg mx-auto ${isPlaying ? "cursor-default" : "cursor-crosshair"}`}
+							className={`block touch-none select-none mx-auto ${isPlaying ? "cursor-default" : "cursor-crosshair"}`}
 							style={{
-								// 透明なセルは市松模様で示す
-								...CHECKER_STYLE,
+								// 透明なマスは市松模様で示す（模様の1つを1マスに合わせる）
+								...checkerStyle(`${200 / size}%`),
 								imageRendering: "pixelated",
 								// 高さは縦横比から決める（狭い画面で幅だけ縮んで歪まないように）
 								width: Math.round(BASE_DISPLAY_SIZE * zoom),
@@ -1369,16 +1341,63 @@ export function PixelEditor({
 						/>
 					</div>
 
-					{/* フレーム（フィルムストリップ） */}
-					<div className="rounded-xl border bg-card p-3 space-y-2.5">
-						<div className="flex items-center justify-between">
-							<SectionLabel>アニメーションフレーム</SectionLabel>
-							<span className="text-xs text-muted-foreground tabular-nums">
-								{currentFrame + 1} / {frames.length}
+					{/* 表示の調整 */}
+					<div className="flex items-center gap-1">
+						<Button
+							variant="ghost"
+							size="sm"
+							onClick={() => setZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP))}
+							disabled={zoom <= ZOOM_MIN}
+							title="縮小 (−)"
+							aria-label="縮小"
+							className="px-2.5"
+						>
+							<ZoomOut />
+						</Button>
+						<button
+							type="button"
+							onClick={() => setZoom(1)}
+							title="100% に戻す"
+							className="h-9 min-w-12 rounded-md text-center text-sm tabular-nums hover:bg-accent"
+						>
+							{Math.round(zoom * 100)}%
+						</button>
+						<Button
+							variant="ghost"
+							size="sm"
+							onClick={() => setZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))}
+							disabled={zoom >= ZOOM_MAX}
+							title="拡大 (+)"
+							aria-label="拡大"
+							className="px-2.5"
+						>
+							<ZoomIn />
+						</Button>
+						<Label
+							htmlFor="grid-toggle"
+							className="ml-auto flex cursor-pointer items-center gap-2"
+						>
+							マス目の線
+							<Switch
+								id="grid-toggle"
+								checked={showGrid}
+								onCheckedChange={setShowGrid}
+							/>
+						</Label>
+					</div>
+
+					{/* コマ */}
+					<div className="space-y-3 border-t pt-5">
+						<div className="flex items-baseline justify-between gap-3">
+							<SectionLabel>動かす</SectionLabel>
+							<span className="text-xs text-muted-foreground">
+								{isAnimated
+									? `${currentFrame + 1} / ${frames.length} コマ`
+									: "コマを足して少し描き変えると、動く絵文字になります"}
 							</span>
 						</div>
 
-						<div className="flex items-center gap-2 overflow-x-auto pb-1">
+						<div className="flex items-center gap-2 overflow-x-auto p-0.5">
 							{frameIds.map((fid, i) => (
 								<FrameThumb
 									key={fid}
@@ -1390,44 +1409,34 @@ export function PixelEditor({
 								/>
 							))}
 							{frames.length < MAX_FRAMES && (
-								<button
-									type="button"
+								<Button
+									variant="outline"
 									onClick={addFrame}
-									aria-label="フレームを追加（現在のフレームを複製）"
-									title="フレームを追加"
-									className="flex h-[60px] w-[60px] shrink-0 items-center justify-center rounded-lg border-2 border-dashed border-border text-muted-foreground transition hover:border-muted-foreground/60 hover:text-foreground"
+									title="いまのコマを複製して足す"
+									className="h-[58px] shrink-0 px-3"
 								>
-									<Plus className="h-5 w-5" />
-								</button>
+									<Plus />
+									コマを足す
+								</Button>
 							)}
 						</div>
 
 						{isAnimated && (
-							<div className="flex flex-wrap items-center gap-3 pt-1">
+							<div className="flex flex-wrap items-center gap-3">
 								<Button
-									variant={isPlaying ? "default" : "outline"}
+									variant="outline"
 									size="sm"
 									onClick={() => setIsPlaying((p) => !p)}
 								>
-									{isPlaying ? (
-										<Pause className="h-4 w-4 mr-1.5" />
-									) : (
-										<Play className="h-4 w-4 mr-1.5" />
-									)}
+									{isPlaying ? <Pause /> : <Play />}
 									{isPlaying ? "停止" : "再生"}
 								</Button>
-								<Button
-									variant="ghost"
-									size="sm"
-									onClick={deleteFrame}
-									className="text-red-500 hover:text-red-600"
-								>
-									フレーム削除
+								<Button variant="ghost" size="sm" onClick={deleteFrame}>
+									<Trash2 />
+									このコマを消す
 								</Button>
-								<div className="flex items-center gap-2 flex-1 min-w-[160px]">
-									<span className="text-xs text-muted-foreground whitespace-nowrap">
-										速度
-									</span>
+								<label className="flex min-w-[200px] flex-1 items-center gap-2 whitespace-nowrap text-sm">
+									1コマの長さ
 									<input
 										type="range"
 										min={50}
@@ -1435,12 +1444,23 @@ export function PixelEditor({
 										step={50}
 										value={frameDelay}
 										onChange={(e) => setFrameDelay(Number(e.target.value))}
-										aria-label="フレーム速度"
-										className="w-full accent-primary"
+										className="w-full accent-foreground"
 									/>
-									<span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">
-										{frameDelay}ms
+									<span className="tabular-nums text-muted-foreground">
+										{(frameDelay / 1000).toFixed(2)}秒
 									</span>
+								</label>
+								<div className="flex w-full items-center gap-3 text-sm">
+									書き出す画像
+									<SegmentedControl
+										ariaLabel="書き出す画像"
+										value={outputFormat}
+										onChange={setOutputFormat}
+										options={[
+											["gif", "動く画像"],
+											["png", "このコマだけ"],
+										]}
+									/>
 								</div>
 							</div>
 						)}
@@ -1449,9 +1469,9 @@ export function PixelEditor({
 
 				{/* ==== 設定（右） ==== */}
 				<div className="space-y-6">
-					{/* カラー（モバイルはキャンバス上部に表示） */}
-					<section className="hidden space-y-2.5 lg:block">
-						<SectionLabel>カラー</SectionLabel>
+					{/* 色（モバイルはキャンバスの上に表示） */}
+					<section className="hidden space-y-3 lg:block">
+						<SectionLabel>色</SectionLabel>
 						<PixelPalette
 							drawColor={drawColor}
 							customColor={customColor}
@@ -1461,68 +1481,74 @@ export function PixelEditor({
 						/>
 					</section>
 
-					{/* キャンバス設定 */}
-					<section className="space-y-2">
-						<SectionLabel>キャンバスサイズ</SectionLabel>
-						<Select value={canvasSize} onValueChange={handleCanvasSizeChange}>
-							<SelectTrigger className="w-full">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="16">16×16（ドット太め）</SelectItem>
-								<SelectItem value="32">32×32（標準）</SelectItem>
-								<SelectItem value="64">64×64（細かい）</SelectItem>
-							</SelectContent>
-						</Select>
-						<p className="text-xs text-muted-foreground">
-							変更するとキャンバスはリセットされます
-						</p>
+					<section className="space-y-3">
+						<SectionLabel>Slack での見え方</SectionLabel>
+						<ChatPreview ref={chatPreviewRef} className="grid grid-cols-2" />
 					</section>
 
-					{/* 実寸プレビュー */}
-					<section className="space-y-2">
-						<SectionLabel>実寸プレビュー</SectionLabel>
-						<div className="flex items-center gap-3">
-							<div className="rounded-md border overflow-hidden">
-								<canvas
-									ref={miniCanvasRef}
-									role="img"
-									aria-label="実寸プレビュー（128px）"
-									className="block w-[64px] h-[64px]"
-									style={{
-										...CHECKER_SMALL_STYLE,
-										imageRendering: "pixelated",
-									}}
-								/>
-							</div>
-							<div className="text-xs text-muted-foreground leading-relaxed">
-								Slack 上での見え方
-								<br />
-								128×128px で書き出し
-							</div>
-						</div>
+					<section className="space-y-3">
+						<SectionLabel>マス目の細かさ</SectionLabel>
+						<SegmentedControl
+							ariaLabel="マス目の細かさ"
+							value={canvasSize}
+							onChange={(v) => v !== canvasSize && requestCanvasSize(v)}
+							className="flex [&>button]:flex-1"
+							options={[
+								["16", "粗い（16）"],
+								["32", "ふつう（32）"],
+								["64", "細かい（64）"],
+							]}
+						/>
 					</section>
 				</div>
 			</div>
 
+			<AlertDialog
+				open={!!pendingSize}
+				onOpenChange={(open) => !open && setPendingSize(null)}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>
+							描いたものを消して変更しますか？
+						</AlertDialogTitle>
+						<AlertDialogDescription>
+							マス目の細かさを変えると、いまの絵はすべて消えます。元に戻せません。
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>やめる</AlertDialogCancel>
+						<AlertDialogAction
+							onClick={() => pendingSize && changeCanvasSize(pendingSize)}
+						>
+							消して変更する
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+
 			<EditorActionBar
 				leading={
-					isAnimated && (
-						<SegmentedControl
-							ariaLabel="書き出し形式"
-							value={outputFormat}
-							onChange={setOutputFormat}
-							options={[
-								["png", "PNG"],
-								["gif", "GIF"],
-							]}
-						/>
-					)
+					<>
+						<span className="hidden sm:inline-flex">
+							<ShortcutHelp shortcuts={PIXEL_SHORTCUTS} enabled={active} />
+						</span>
+						<span className="hidden truncate text-sm text-muted-foreground md:block">
+							{isAnimated && outputFormat === "gif"
+								? `動く画像（GIF）・${frames.length}コマ`
+								: "動かない画像（PNG）"}
+						</span>
+					</>
 				}
-				downloadLabel={`${isAnimated ? outputFormat.toUpperCase() : "PNG"} ダウンロード`}
 				onDownload={handleDownload}
 				isBusy={isDownloading}
-				onSave={save.openSaveForm}
+				onSave={handleOpenSave}
+			/>
+
+			<DownloadedDialog
+				file={downloads.file}
+				open={downloads.showSteps}
+				onOpenChange={downloads.setShowSteps}
 			/>
 
 			<PixelImportDialog
@@ -1535,7 +1561,7 @@ export function PixelEditor({
 			<SaveDialogs
 				save={save}
 				onSubmit={handleSaveSubmit}
-				busyLabel={isSavingGif ? "GIF生成中..." : undefined}
+				busyLabel={isSavingGif ? "GIF を作成中..." : undefined}
 			/>
 		</div>
 	);

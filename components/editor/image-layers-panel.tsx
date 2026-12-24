@@ -46,8 +46,8 @@ export function SliderRow({
 	onChange: (value: number) => void;
 }) {
 	return (
-		<div className="grid grid-cols-[4.5rem_1fr_3rem] items-center gap-3">
-			<Label htmlFor={id} className="text-xs text-muted-foreground">
+		<div className="grid grid-cols-[4rem_1fr_3rem] items-center gap-3">
+			<Label htmlFor={id} className="text-sm font-normal">
 				{label}
 			</Label>
 			<Slider
@@ -60,7 +60,7 @@ export function SliderRow({
 				aria-label={label}
 				className="py-2"
 			/>
-			<span className="text-right text-xs tabular-nums text-muted-foreground">
+			<span className="text-right text-sm tabular-nums text-muted-foreground">
 				{Math.round(value)}
 				{unit}
 			</span>
@@ -109,10 +109,10 @@ export function ImageLayersPanel({
 						aria-pressed={layer.id === selectedId}
 						aria-label={`画像 ${i + 1} を選択`}
 						className={cn(
-							"h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 p-1 transition",
+							"h-14 w-14 shrink-0 overflow-hidden rounded-md border p-1",
 							layer.id === selectedId
-								? "border-primary ring-2 ring-primary/30"
-								: "border-border hover:border-muted-foreground/60",
+								? "border-foreground outline outline-2 outline-foreground"
+								: "hover:border-foreground",
 						)}
 						style={CHECKER_SMALL_STYLE}
 					>
@@ -129,17 +129,14 @@ export function ImageLayersPanel({
 					variant="outline"
 					onClick={() => inputRef.current?.click()}
 					disabled={isFull || isLoading}
-					className={cn(
-						"border-dashed",
-						layers.length > 0 ? "h-14 px-4" : "h-14 w-full sm:w-auto",
-					)}
+					className={cn("h-14 px-5", layers.length === 0 && "w-full sm:w-auto")}
 				>
 					{isLoading ? (
 						<Loader2 className="h-4 w-4 animate-spin" />
 					) : (
 						<ImagePlus className="h-4 w-4" />
 					)}
-					{isFull ? "上限です" : "画像を追加"}
+					{isFull ? `${MAX_IMAGE_LAYERS}枚まで追加しました` : "画像を追加"}
 				</Button>
 				<input
 					ref={inputRef}
@@ -156,14 +153,14 @@ export function ImageLayersPanel({
 			</div>
 
 			{layers.length === 0 ? (
-				<p className="text-xs leading-relaxed text-muted-foreground">
-					写真やイラストを重ねられます。
+				<p className="text-sm leading-relaxed text-muted-foreground">
+					写真やイラストを、文字の前や後ろに重ねられます。
 					<span className="hidden sm:inline">
-						ドラッグ&ドロップや貼り付け（⌘/Ctrl+V）でも追加できます。
+						画面に落とすか、貼り付け（⌘/Ctrl+V）でも追加できます。
 					</span>
 				</p>
 			) : (
-				<p className="text-xs leading-relaxed text-muted-foreground">
+				<p className="text-sm leading-relaxed text-muted-foreground">
 					プレビュー上でドラッグして移動、右下の ● で拡大・回転。
 					<span className="sm:hidden">2本指のピンチでも操作できます。</span>
 					<span className="hidden sm:inline">
@@ -173,7 +170,7 @@ export function ImageLayersPanel({
 			)}
 
 			{selected && (
-				<div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+				<div className="space-y-2 border-t pt-4">
 					<SliderRow
 						id="layer-scale"
 						label="大きさ"
@@ -266,7 +263,7 @@ export function ImageLayersPanel({
 								type="button"
 								variant="ghost"
 								size="sm"
-								className="px-2.5 text-red-500 hover:text-red-600"
+								className="px-2.5 hover:text-destructive"
 								title="削除 (Delete)"
 								aria-label="画像を削除"
 								onClick={() => onRemove(selected.id)}

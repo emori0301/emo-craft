@@ -50,14 +50,16 @@ function EmojiDialog({
 		<Dialog open={open && !!emoji} onOpenChange={(o) => !o && onClose()}>
 			<DialogContent className="max-w-xs">
 				{emoji && (
-					<div className="flex flex-col items-center gap-5 pt-2">
+					<div className="flex min-w-0 flex-col items-center gap-5 pt-2">
 						<DialogHeader>
-							<DialogTitle className="text-center">{emoji.name}</DialogTitle>
+							<DialogTitle className="break-all text-center leading-snug">
+								{emoji.name}
+							</DialogTitle>
 						</DialogHeader>
 						<img
 							src={imageUrl}
 							alt={emoji.name}
-							className="h-32 w-32 rounded-xl border bg-muted/20 object-contain"
+							className="h-32 w-32 rounded-md border bg-white object-contain p-2"
 						/>
 						<Button onClick={handleDownload} className="w-full" size="lg">
 							<Download className="h-4 w-4" />
@@ -80,50 +82,52 @@ export function PublicEmojis() {
 	const [selected, setSelected] = useState<Emoji | null>(null);
 	const [dialogOpen, setDialogOpen] = useState(false);
 
-	if (isLoading) {
-		return (
-			<div className="w-full max-w-4xl mt-12">
-				<div className="flex flex-wrap justify-center gap-3">
-					{Array.from({ length: 8 }, (_, i) => `sk-${i}`).map((key) => (
-						<Skeleton key={key} className="w-20 h-24 rounded-lg" />
-					))}
-				</div>
-			</div>
-		);
-	}
-
-	if (!emojis?.length) return null;
+	if (!isLoading && !emojis?.length) return null;
 
 	return (
 		<>
-			<div className="w-full max-w-4xl mt-12">
-				<h3 className="text-sm font-semibold text-muted-foreground text-center mb-4 uppercase tracking-wider">
-					みんなの絵文字
-				</h3>
-				<div className="flex flex-wrap justify-center gap-2 sm:gap-3">
-					{emojis.map((emoji) => (
-						<button
-							key={emoji.id}
-							type="button"
-							onClick={() => {
-								setSelected(emoji);
-								setDialogOpen(true);
-							}}
-							className="flex flex-col items-center gap-1 p-2 rounded-lg border bg-background/80 hover:bg-muted/50 hover:border-primary/40 transition-all"
-							title={emoji.name}
-						>
-							<img
-								src={`/api/images/${emoji.id}`}
-								alt={emoji.name}
-								className="w-14 h-14 sm:w-16 sm:h-16 object-contain"
-							/>
-							<span className="text-xs text-muted-foreground">
-								{emoji.name}
-							</span>
-						</button>
-					))}
+			<section
+				className="space-y-6 border-t pt-12 sm:pt-16"
+				aria-busy={isLoading}
+			>
+				<div>
+					<h2 className="text-2xl font-bold sm:text-3xl">みんなの絵文字</h2>
+					<p className="mt-2 text-sm text-muted-foreground sm:text-base">
+						公開された絵文字です。押すとダウンロードできます。
+					</p>
 				</div>
-			</div>
+				<ul className="grid grid-cols-4 gap-x-3 gap-y-4 sm:grid-cols-6 lg:grid-cols-12">
+					{isLoading
+						? Array.from({ length: 12 }, (_, i) => `sk-${i}`).map((key) => (
+								<li key={key}>
+									<Skeleton className="aspect-square w-full rounded-md" />
+								</li>
+							))
+						: emojis?.map((emoji) => (
+								<li key={emoji.id} className="min-w-0">
+									<button
+										type="button"
+										onClick={() => {
+											setSelected(emoji);
+											setDialogOpen(true);
+										}}
+										className="group block w-full rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+										title={emoji.name}
+									>
+										<img
+											src={`/api/images/${emoji.id}`}
+											alt=""
+											loading="lazy"
+											className="aspect-square w-full rounded-md border bg-white object-contain p-1.5 group-hover:border-foreground"
+										/>
+										<span className="mt-1.5 block truncate text-center text-xs">
+											{emoji.name}
+										</span>
+									</button>
+								</li>
+							))}
+				</ul>
+			</section>
 
 			<EmojiDialog
 				emoji={selected}

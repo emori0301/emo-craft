@@ -42,12 +42,9 @@ module.exports = {
 				border: "hsl(var(--border))",
 				input: "hsl(var(--input))",
 				ring: "hsl(var(--ring))",
-				chart: {
-					1: "hsl(var(--chart-1))",
-					2: "hsl(var(--chart-2))",
-					3: "hsl(var(--chart-3))",
-					4: "hsl(var(--chart-4))",
-					5: "hsl(var(--chart-5))",
+				brand: {
+					DEFAULT: "hsl(var(--brand))",
+					foreground: "hsl(var(--brand-foreground))",
 				},
 			},
 			borderRadius: {
@@ -56,10 +53,17 @@ module.exports = {
 				sm: "calc(var(--radius) - 4px)",
 			},
 			fontFamily: {
-				sans: ["var(--font-inter)", "sans-serif"],
-				"noto-sans-jp": ["var(--font-noto-sans-jp)", "sans-serif"],
-				roboto: ["var(--font-roboto)", "sans-serif"],
-				"open-sans": ["var(--font-open-sans)", "sans-serif"],
+				// 日本語のWebフォントは数MBになるため、端末に入っている書体を使う。
+				// BIZ UDPGothic は Windows 標準の、小さくても読み分けやすい書体
+				sans: [
+					"-apple-system",
+					"BlinkMacSystemFont",
+					"BIZ UDPGothic",
+					"Hiragino Sans",
+					"Hiragino Kaku Gothic ProN",
+					"Meiryo",
+					"sans-serif",
+				],
 			},
 		},
 	},

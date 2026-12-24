@@ -25,8 +25,8 @@ export function LoginDialog({ open, onOpenChange, onLogin }: LoginDialogProps) {
 				<DialogHeader>
 					<DialogTitle>保存にはログインが必要です</DialogTitle>
 					<DialogDescription>
-						Google アカウントでログインすると絵文字を保存・管理できます。
-						編集中の内容は保存され、ログイン後に復元できます。
+						作っている絵文字はそのまま残り、ログイン後に続きから保存できます。
+						ダウンロードだけなら、ログインはいりません。
 					</DialogDescription>
 				</DialogHeader>
 				<Link

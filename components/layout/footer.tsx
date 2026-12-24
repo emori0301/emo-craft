@@ -2,17 +2,17 @@ import Link from "next/link";
 
 export function Footer() {
 	return (
-		<footer className="border-t bg-card mt-auto">
+		<footer className="mt-auto border-t">
 			<div className="container flex flex-col sm:flex-row items-center justify-between gap-3 py-6 px-4 md:py-8">
 				<p className="text-xs sm:text-sm text-muted-foreground">
-					© 2026 emoCraft. All rights reserved.
+					© 2026 emoCraft
 				</p>
 				<nav className="flex items-center gap-4 text-xs sm:text-sm text-muted-foreground">
 					<Link
 						href="/editor"
 						className="hover:text-foreground transition-colors"
 					>
-						エディター
+						絵文字を作る
 					</Link>
 					<Link
 						href="/my-emojis"

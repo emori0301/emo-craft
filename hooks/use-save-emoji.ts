@@ -16,7 +16,12 @@ export type SaveEmojiPayload = Omit<EmojiCreateInput, "name" | "isPublic">;
 export type UseSaveEmojiOptions = {
 	/** ログイン前に退避する下書きを収集する（未指定なら退避しない） */
 	collectDraft?: () => EditorDraft;
+	/** 保存フォームを開いたときに入れておく名前 */
+	suggestName?: () => string;
 };
+
+/** ログインから戻ってきたときに、下書きを開いて保存の続きへ進む URL */
+const RESUME_URL = "/editor?resume=1";
 
 /**
  * 絵文字保存フローの共通フック。
@@ -38,6 +43,7 @@ export function useSaveEmoji(options: UseSaveEmojiOptions = {}) {
 			setShowLoginDialog(true);
 			return;
 		}
+		setSaveName((name) => name || options.suggestName?.() || "");
 		setShowSaveForm(true);
 	};
 
@@ -45,7 +51,7 @@ export function useSaveEmoji(options: UseSaveEmojiOptions = {}) {
 	const loginAndContinue = () => {
 		const draft = options.collectDraft?.();
 		if (draft) saveDraft(draft);
-		authClient.signIn.social({ provider: "google", callbackURL: "/editor" });
+		authClient.signIn.social({ provider: "google", callbackURL: RESUME_URL });
 	};
 
 	/** フォーム送信: 画像データ + エディタ固有フィールドを渡す */
@@ -58,7 +64,7 @@ export function useSaveEmoji(options: UseSaveEmojiOptions = {}) {
 					setShowSaveForm(false);
 					setSaveName("");
 					clearDraft();
-					toast.success("保存しました 🎉");
+					toast.success("保存しました");
 					router.push("/my-emojis");
 				},
 				onError: (error) => {
@@ -80,6 +86,7 @@ export function useSaveEmoji(options: UseSaveEmojiOptions = {}) {
 		openSaveForm,
 		loginAndContinue,
 		submitSave,
+		isLoggedIn: !!session?.user,
 		isSaving: createEmoji.isPending,
 	};
 }
